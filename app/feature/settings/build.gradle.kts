@@ -29,6 +29,7 @@ kotlin {
         commonMain.dependencies {
             implementation(project(":app:core:ui"))
             implementation(project(":app:core:domain"))
+            implementation(project(":pro:api"))
             implementation(project(":app:core:data"))
             implementation(libs.cmp.runtime)
             implementation(libs.cmp.foundation)

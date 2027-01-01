@@ -44,6 +44,8 @@ fun AppThemeLocals(
             versionName = BuildConfig.VERSION_NAME,
             versionCode = BuildConfig.VERSION_CODE.toLong(),
         ),
-        content = content,
+        // REFRA_PRO_HOOK_BEGIN H8
+        content = { dev.refrapro.api.ProRoot(content) },
+        // REFRA_PRO_HOOK_END H8
     )
 }

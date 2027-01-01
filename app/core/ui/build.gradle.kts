@@ -47,6 +47,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(project(":app:core:domain"))
+            implementation(project(":pro:api"))
             implementation(project(":app:core:data"))
             // org.jetbrains.compose.* redirector coords (the deprecated compose.* accessors
             // resolved to these): they forward to androidx on the Android target and carry

@@ -32,6 +32,7 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import com.dot.gallery.core.Position
 import com.dot.gallery.core.presentation.components.GalleryPageTopBarAction
 import com.dot.gallery.core.SettingsEntity
+import dev.refrapro.api.ProBridge
 import com.dot.gallery.core.ui.components.BaseSettingsScreen
 import com.dot.gallery.core.ui.components.CustomCircleIcon
 import com.dot.gallery.core.ui.components.Footnote
@@ -171,10 +172,20 @@ fun SettingsScreenContent(
             onClick = { actions.onNavigate(SettingsRoute.DEVELOPER) },
             screenPosition = Position.Bottom
         ) else null
+        // REFRA_PRO_HOOK_BEGIN H3
+        val proPref = if (ProBridge.settingsOpener == null) null else rememberPreference(
+            icon = Icons.Outlined.Cloud,
+            title = "Refra Pro",
+            summary = if (ProBridge.LocalLanguage.current == "zh-CN") "非官方分支 · 压缩、上传限制和语言"
+                else "Unofficial fork · Compression, upload rules and language",
+            onClick = { ProBridge.openSettings() },
+            screenPosition = Position.Bottom
+        )
+        // REFRA_PRO_HOOK_END H3
         return remember(
             appearancePref, timelineAlbumsPref, mediaViewerPref, gesturesPref, editorsPref,
             securityPref, generalPref, backupPref, cloudPref, smartPref, helpPref,
-            developerPref,
+            developerPref, proPref,
         ) {
             mutableStateListOf<SettingsEntity>(
                 appearancePref, timelineAlbumsPref,
@@ -184,6 +195,7 @@ fun SettingsScreenContent(
                 if (cloudPref != null) add(cloudPref)
                 addAll(listOf(smartPref, helpPref))
                 if (developerPref != null) add(developerPref)
+                if (proPref != null) add(proPref)
             }
         }
     }

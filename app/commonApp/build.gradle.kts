@@ -60,6 +60,7 @@ kotlin {
 
         androidMain.dependencies {
             api(project(":app:core:ui"))
+            implementation(project(":pro:api"))
             api(project(":app:core:domain"))
             api(project(":app:core:data"))
             api(project(":app:ml-models"))

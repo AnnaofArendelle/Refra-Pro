@@ -45,6 +45,7 @@ dependencyResolutionManagement {
 rootProject.name = "Gallery"
 include(":app:androidApp")
 // REFRA_PRO_HOOK_BEGIN H1
+include(":pro:api")
 include(":pro:engine")
 // REFRA_PRO_HOOK_END H1
 include(":app:commonApp")
