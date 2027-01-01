@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -80,7 +81,7 @@ class KeepWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         if (!encoder.tryLock()) return@withContext Result.retry()
         try {
             val batch = db.batch(id) ?: return@withContext Result.failure()
-            require(batch.mode == "KEEP" && UUID.fromString(id).toString() == id)
+            require(batch.mode in setOf("KEEP", "OVERWRITE") && UUID.fromString(id).toString() == id)
             if (batch.status in setOf("QUEUED", "RUNNING")) runBatch(batch)
             Result.success()
         } catch (e: CancellationException) {
@@ -91,37 +92,43 @@ class KeepWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         } finally { encoder.unlock() }
     }
 
-    private fun enabled() = ProRuntime.settingsStore.load().anyCompressionEntry
+    private fun enabled(overwrite: Boolean = false) = ProRuntime.settingsStore.load().let {
+        it.anyCompressionEntry && (!overwrite || it.overwriteEnabled)
+    }
 
     private suspend fun runBatch(batch: ProBatch) {
         val items = db.batchItems(batch.id)
         val settings = db.batchOptions(batch.id)?.let(CompressionService::options)
-        val active = enabled()
+        val overwrite = batch.mode == "OVERWRITE"
+        val active = enabled(overwrite)
         if (active) setForeground(notification(0, items.size))
         db.updateBatchStatus(batch.id, "RUNNING")
         val work = File(applicationContext.cacheDir, "refrapro-work/${batch.id}")
         for ((index, item) in items.withIndex()) {
             currentCoroutineContext().ensureActive()
             if (item.status !in KeepPolicy.terminal) {
-                if (!active || !enabled() || settings == null) {
+                val receipt = if (overwrite) OverwriteEngine.committed(applicationContext, item) else null
+                if (receipt != null) {
+                    db.finish(item, "COMPRESSED", "Original replaced · 原件已覆盖", receipt)
+                } else if (!active || !enabled(overwrite) || settings == null) {
                     db.receipt(item)?.let { runCatching { ProMediaStore.discardPending(applicationContext, it) } }
                     db.finish(item, "CANCELLED", "Compression disabled or settings unavailable")
                 } else {
                     val outcome = try {
-                        process(item, settings, work)
+                        process(item, settings, work, overwrite)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         val receipt = db.receipt(item)
                         if (receipt != null) runCatching { ProMediaStore.discardPending(applicationContext, receipt) }
-                        Outcome(if (enabled()) "FAILED" else "CANCELLED", e.message ?: "Compression failed")
+                        Outcome(if (enabled(overwrite)) "FAILED" else "CANCELLED", e.message ?: "Compression failed")
                     }
                     db.finish(item, outcome.status, outcome.reason, outcome.artifact)
                 }
             }
             // Cleanup follows terminal commit, including the crash window just after that commit.
             stagedFile(item)?.delete()
-            if (active && enabled()) setForeground(notification(index + 1, items.size))
+            if (active && enabled(overwrite)) setForeground(notification(index + 1, items.size))
         }
         val statuses = db.batchItems(batch.id).map { it.status }
         check(statuses.all { it in KeepPolicy.terminal })
@@ -142,7 +149,7 @@ class KeepWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     private data class Outcome(val status: String, val reason: String?, val artifact: ProArtifact? = null)
 
-    private suspend fun process(item: ProBatchItem, s: ProSettings, work: File): Outcome {
+    private suspend fun process(item: ProBatchItem, s: ProSettings, work: File, overwrite: Boolean): Outcome {
         val job = currentCoroutineContext()
         fun publish(receipt: Publication, file: File?, notes: String?): Outcome {
             val artifact = ProMediaStore.publish(applicationContext, db, item, receipt, file) {
@@ -159,14 +166,18 @@ class KeepWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val video = item.mime.startsWith("video/")
             require(video || item.mime.startsWith("image/"))
             db.updateItem(item.batchId, item.uri, "PROCESSING")
-            fun fingerprint() = checkNotNull(applicationContext.contentResolver.openInputStream(uri)).use {
+            val readUri = if (overwrite) MediaStore.setRequireOriginal(uri) else uri
+            fun fingerprint() = checkNotNull(applicationContext.contentResolver.openInputStream(readUri)).use {
                 sha256Hex(it) { job.ensureActive() }
             }
             val original = fingerprint()
             check(original.second > 0 && (item.originalSize <= 0 || item.originalSize == original.second)) { "Input changed" }
-            val source = SourceImage(uri, item.displayName, original.second, item.mime)
+            if (overwrite) check(item.expectedSha256 != null && original.first == item.expectedSha256) {
+                "Media changed since confirmation · 文件在确认后已更改"
+            }
+            val source = SourceImage(readUri, item.displayName, original.second, item.mime)
             check(work.isDirectory || work.mkdirs()) { "Cannot create work directory" }
-            val result = if (video) videoEngine.compress(source, VideoSettings(preset = preset(s.videoPreset)), work, replacing = false)
+            val result = if (video) videoEngine.compress(source, VideoSettings(preset = preset(s.videoPreset)), work, replacing = overwrite)
                 else imageEngine.compress(source, CompressionSettings(
                     mode = if (s.imagePreset == "SMART") CompressionMode.SmartAuto else CompressionMode.PresetMode(preset(s.imagePreset)),
                     outputFormat = OutputFormatChoice.valueOf(s.imageFormat), smartResize = false,
@@ -177,9 +188,20 @@ class KeepWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 is EngineResult.Compressed -> {
                     val out = result.output
                     if (out.sizeBytes >= original.second) return Outcome(KeepPolicy.skipped(original.second, threshold, true), "Not smaller")
-                    val embedded = KeepVerifier.verify(applicationContext, uri, result, s.preserveMetadata)
+                    val embedded = KeepVerifier.verify(applicationContext, readUri, result, s.preserveMetadata)
                     val taken = item.dateTaken ?: (if (item.mediaId > 0) ProMediaStore.dateTaken(applicationContext, uri) else null) ?: embedded
                     check(original == fingerprint()) { "Source changed during compression" }
+                    if (overwrite) {
+                        check(out.format.mimeType == item.mime && result.info.format == out.format && out.keepOriginalReason == null) {
+                            out.keepOriginalReason ?: "Replacement requires the original format · 覆盖必须保持原格式"
+                        }
+                        val artifact = OverwriteEngine.replace(applicationContext, item, original.first,
+                            out.file, sha256Hex(out.file)) {
+                            job.ensureActive()
+                            check(enabled(true) && db.batch(item.batchId)?.mode == "OVERWRITE")
+                        }
+                        return Outcome("COMPRESSED", "Original replaced · 原件已覆盖", artifact)
+                    }
                     val receipt = Publication("RefraPro-${UUID.randomUUID()}.${out.format.extension}", out.format.mimeType,
                         out.sizeBytes, sha256Hex(out.file), taken, original.first)
                     db.prepare(item, receipt)

@@ -32,6 +32,11 @@ kotlin {
 dependencies {
     implementation(project(":pro:api"))
     implementation(project(":pro:engine"))
+    implementation(project(":app:core:ui"))
+    implementation(project(":app:core:domain"))
+    implementation(project(":app:core:data"))
+    implementation(libs.haze)
+    implementation(libs.haze.blur)
 
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.exifinterface)

@@ -22,6 +22,7 @@ data class ProSettings(
     val gateEnabled: Boolean = false,
     val badgeEnabled: Boolean = false,
     val overwriteEnabled: Boolean = false,
+    val defaultOverwrite: Boolean = false,
     val imageThresholdBytes: Long = 2L * 1024 * 1024,
     val videoThresholdBytes: Long = 20L * 1024 * 1024,
     val imagePreset: String = "SMART",
@@ -63,6 +64,8 @@ class ProSettingsStore(context: Context) {
                 p[compression] = next.compressionEnabled
                 p[gate] = next.gateEnabled
                 p[badge] = next.badgeEnabled
+                p[overwrite] = next.overwriteEnabled
+                p[defaultOverwriteKey] = next.overwriteEnabled && next.defaultOverwrite
                 p[imageThreshold] = next.imageThresholdBytes
                 p[videoThreshold] = next.videoThresholdBytes
                 p[imagePreset] = next.imagePreset
@@ -82,6 +85,8 @@ class ProSettingsStore(context: Context) {
         private val compression = booleanPreferencesKey("compression_enabled")
         private val gate = booleanPreferencesKey("gate_enabled")
         private val badge = booleanPreferencesKey("badge_enabled")
+        private val overwrite = booleanPreferencesKey("overwrite_enabled")
+        private val defaultOverwriteKey = booleanPreferencesKey("overwrite_default")
         private val imageThreshold = longPreferencesKey("image_threshold_bytes")
         private val videoThreshold = longPreferencesKey("video_threshold_bytes")
         private val imagePreset = stringPreferencesKey("image_preset")
@@ -98,6 +103,8 @@ class ProSettingsStore(context: Context) {
                 compressionEnabled = p[compression] ?: defaults.compressionEnabled,
                 gateEnabled = p[gate] ?: defaults.gateEnabled,
                 badgeEnabled = p[badge] ?: defaults.badgeEnabled,
+                overwriteEnabled = p[overwrite] == true,
+                defaultOverwrite = p[overwrite] == true && p[defaultOverwriteKey] == true,
                 imageThresholdBytes = p[imageThreshold] ?: defaults.imageThresholdBytes,
                 videoThresholdBytes = p[videoThreshold] ?: defaults.videoThresholdBytes,
                 imagePreset = p[imagePreset] ?: defaults.imagePreset,

@@ -63,6 +63,8 @@ object ProRuntime {
     private fun recoverIfEnabled() {
         scope.launch {
             try {
+                // Recovery may be needed even when the user disables every Pro feature.
+                OverwriteEngine.recover(app)
                 if (settingsStore.load().anyCompressionEntry) CompressionService.recover(app)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { Log.e("RefraPro", "Batch recovery unavailable", e) }

@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -35,6 +36,7 @@ internal typealias Translate = (String, String) -> String
 class ProActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val initial = runCatching {
             ProRuntime.init(applicationContext)
             ProRuntime.settingsStore.load()
@@ -42,7 +44,7 @@ class ProActivity : AppCompatActivity() {
         val sharing = intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE
         val incoming = if (sharing) runCatching { sharedUris(intent) }.getOrDefault(emptyList()) else null
         setContent {
-            MaterialTheme {
+            ProTheme(this@ProActivity) {
                 Surface(Modifier.fillMaxSize()) {
                     Box(Modifier.safeDrawingPadding().imePadding()) {
                         if (initial == null) {
@@ -68,6 +70,7 @@ private fun ProScreen(activity: ProActivity, initial: ProSettings, incoming: Lis
     var busy by remember { mutableStateOf(false) }
     var languagePrompt by rememberSaveable { mutableStateOf(false) }
     var picker by rememberSaveable { mutableStateOf(false) }
+    var pendingOverwrite by remember { mutableStateOf(emptyList<LocalMediaRecord>()) }
     var albumsOnly by rememberSaveable { mutableStateOf(false) }
     var submitted by rememberSaveable { mutableStateOf(false) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
@@ -166,21 +169,35 @@ private fun ProScreen(activity: ProActivity, initial: ProSettings, incoming: Lis
             },
         )
     }
+    if (incoming == null && pendingOverwrite.isNotEmpty()) {
+        OverwriteReview(pendingOverwrite, settings, t) {
+            pendingOverwrite = emptyList()
+            picker = false
+            refresh++
+        }
+        return
+    }
     BackHandler(enabled = picker) { if (!busy) picker = false }
     Box(Modifier.fillMaxSize()) {
         when {
-            incoming != null -> Column(Modifier.padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("Refra Pro", style = MaterialTheme.typography.headlineMedium)
-                when {
-                    submitted -> Text(t("Batch saved. Check optimization history for results.", "已保存批次，请在优化历史中查看结果。"))
-                    !settings.anyCompressionEntry -> Text(t("Enable Refra Pro and compression in Settings, then share again.", "请先在设置中启用 Refra Pro 和压缩，再重新分享。"))
-                    incoming.isEmpty() -> Text(t("No supported media URI was shared.", "未收到支持的媒体链接。"))
-                    else -> {
-                        Text(t("Compress ${incoming.size} shared item(s)?", "压缩分享的 ${incoming.size} 项媒体？"), style = MaterialTheme.typography.titleLarge)
-                        CopyNotice(settings, t)
-                        Text(t("A private input copy is needed during processing. Only continue if you trust the sender.", "处理时需在应用私有空间暂存输入副本。请确认分享来源可信。"))
-                        Button(enabled = !busy, onClick = { queue(emptyList()) }) {
-                            Text(if (busy) t("Preparing…", "准备中…") else t("Compress copies", "压缩并保留原件"))
+            incoming != null -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                ProBar("Refra Pro", t, onBack = { activity.finish() })
+                Column(Modifier.widthIn(max = 632.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    ProGroup(t("Shared media", "分享的媒体")) {
+                        ProPanel {
+                            when {
+                                submitted -> Text(t("Batch saved. Check optimization history for results.", "已保存批次，请在优化历史中查看结果。"))
+                                !settings.anyCompressionEntry -> Text(t("Enable Refra Pro and compression in Settings, then share again.", "请先在设置中启用 Refra Pro 和压缩，再重新分享。"))
+                                incoming.isEmpty() -> Text(t("No supported media URI was shared.", "未收到支持的媒体链接。"))
+                                else -> {
+                                    Text(t("Compress ${incoming.size} shared item(s)?", "压缩分享的 ${incoming.size} 项媒体？"), style = MaterialTheme.typography.titleLarge)
+                                    CopyNotice(settings, t)
+                                    Text(t("A private input copy is needed during processing. Only continue if you trust the sender.", "处理时需在应用私有空间暂存输入副本。请确认分享来源可信。"))
+                                    Button(enabled = !busy, onClick = { queue(emptyList()) }) {
+                                        Text(if (busy) t("Preparing…", "准备中…") else t("Compress copies", "压缩并保留原件"))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -194,73 +211,91 @@ private fun ProScreen(activity: ProActivity, initial: ProSettings, incoming: Lis
                     picker = false
                 },
                 onQueue = ::queue,
+                onOverwrite = { pendingOverwrite = it },
             )
-            else -> Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("Refra Pro", style = MaterialTheme.typography.headlineMedium)
-                Text(t("Independent fork · Not an official release", "独立分支 · 非官方版本"), style = MaterialTheme.typography.bodySmall)
-                Text(t("Based on ReFra by IacobIonut01 (Apache-2.0)", "基于 IacobIonut01 的 ReFra（Apache-2.0）"), style = MaterialTheme.typography.bodySmall)
-                Text(t("Based on Photo Compressor by Abhinav Singh (Apache-2.0)", "基于 Abhinav Singh 的 Photo Compressor（Apache-2.0）"), style = MaterialTheme.typography.bodySmall)
-                SettingSwitch(t("Enable Refra Pro", "启用 Refra Pro"), settings.enabled, !busy) { value ->
-                    if (value && settings.languageTag.isEmpty()) languagePrompt = true
-                    else update { it.copy(enabled = value) }
-                }
-                if (settings.enabled) {
-                    ChoiceRow(t("Display language", "显示语言"), listOf("en" to "English", "zh-CN" to "简体中文"), settings.languageTag) { tag ->
-                        update { it.copy(languageTag = tag) }
+            else -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                ProBar("Refra Pro", t, onBack = { activity.finish() })
+                Column(
+                    Modifier.widthIn(max = 632.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    ProGroup(t("General", "常规")) {
+                        SettingSwitch(t("Enable Refra Pro", "启用 Refra Pro"), settings.enabled, !busy) { value ->
+                            if (value && settings.languageTag.isEmpty()) languagePrompt = true
+                            else update { it.copy(enabled = value) }
+                        }
+                        if (settings.enabled) {
+                            ChoiceRow(t("Display language", "显示语言"), listOf("en" to "English", "zh-CN" to "简体中文"), settings.languageTag) { tag ->
+                                update { it.copy(languageTag = tag) }
+                            }
+                            SettingSwitch(t("Manual compression", "手动压缩"), settings.compressionEnabled, !busy) { value -> update { it.copy(compressionEnabled = value) } }
+                        }
                     }
-                    SettingSwitch(t("Manual compression", "手动压缩"), settings.compressionEnabled, !busy) { value -> update { it.copy(compressionEnabled = value) } }
-                    SettingSwitch(t("Block unoptimized WebDAV uploads", "阻止未优化的 WebDAV 上传"), settings.gateEnabled, !busy) { value -> update { it.copy(gateEnabled = value) } }
-                    Text(t("Applies to all albums on WebDAV, ownCloud and Nextcloud. Small files are exempt.", "门禁适用于 WebDAV、ownCloud 和 Nextcloud 的所有相册，小文件除外。"), style = MaterialTheme.typography.bodySmall)
-                    SettingSwitch(t("Show upload eligibility", "显示可上传徽标"), settings.badgeEnabled, !busy) { value -> update { it.copy(badgeEnabled = value) } }
-                    OutlinedButton(onClick = { albumsOnly = true; picker = true }, enabled = !busy) {
-                        val count = settings.enabledAlbums.size
-                        Text(if (count == 0) t("Album scope: all", "相册范围：全部") else t("Album scope: $count", "相册范围：$count 个"))
-                    }
-                    ThresholdEditor(settings, t, ::update)
-                    if (settings.gateActive) {
-                        val denials by ProRuntime.gate.denials.collectAsState()
-                        if (denials.isNotEmpty()) {
-                            Text(t("Recent WebDAV skips", "最近的 WebDAV 跳过记录"), style = MaterialTheme.typography.titleMedium)
-                            denials.take(8).forEach { item ->
-                                Text(t("Account ${item.configId}", "账户 ${item.configId}") + " · " + item.label(chinese), style = MaterialTheme.typography.bodySmall)
+                    OverwritePreferences(settings, t, ::update)
+                    if (settings.enabled) {
+                        ProGroup(t("Backup & eligibility", "备份与上传资格")) {
+                            SettingSwitch(t("Block unoptimized WebDAV uploads", "阻止未优化的 WebDAV 上传"), settings.gateEnabled, !busy) { value -> update { it.copy(gateEnabled = value) } }
+                            ProPanel { ProHint(t("Applies to all albums on WebDAV, ownCloud and Nextcloud. Small files are exempt.", "门禁适用于 WebDAV、ownCloud 和 Nextcloud 的所有相册，小文件除外。")) }
+                            SettingSwitch(t("Show upload eligibility", "显示可上传徽标"), settings.badgeEnabled, !busy) { value -> update { it.copy(badgeEnabled = value) } }
+                            FilledTonalButton(onClick = { albumsOnly = true; picker = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                                val count = settings.enabledAlbums.size
+                                Text(if (count == 0) t("Album scope: all", "相册范围：全部") else t("Album scope: $count", "相册范围：$count 个"))
+                            }
+                            ProPanel { ThresholdEditor(settings, t, ::update) }
+                            if (settings.gateActive) {
+                                val denials by ProRuntime.gate.denials.collectAsState()
+                                if (denials.isNotEmpty()) ProPanel {
+                                    Text(t("Recent WebDAV skips", "最近的 WebDAV 跳过记录"), style = MaterialTheme.typography.titleMedium)
+                                    denials.take(8).forEach { item ->
+                                        Text(t("Account ${item.configId}", "账户 ${item.configId}") + " · " + item.label(chinese), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
                             }
                         }
-                    }
-                    HorizontalDivider()
-                    if (settings.compressionEnabled) {
-                        Text(t("Compression settings", "压缩设置"), style = MaterialTheme.typography.titleMedium)
-                        val presets = listOf("HIGH" to t("High quality", "高画质"), "BALANCED" to t("Balanced", "均衡"), "MAX" to t("Maximum savings", "最小体积"))
-                        ChoiceRow(t("Photo quality", "图片质量"), listOf("SMART" to t("Smart", "智能")) + presets, settings.imagePreset) { value -> update { it.copy(imagePreset = value) } }
-                        ChoiceRow(t("Photo format", "图片格式"), listOf("ORIGINAL" to t("Original", "原格式"), "JPEG" to "JPEG", "PNG" to "PNG", "WEBP" to "WebP", "HEIC" to "HEIC"), settings.imageFormat) { value -> update { it.copy(imageFormat = value) } }
-                        SettingSwitch(t("Keep supported EXIF, including location", "保留支持的 EXIF（包括位置）"), settings.preserveMetadata, !busy) { value -> update { it.copy(preserveMetadata = value) } }
-                        ChoiceRow(t("Video quality", "视频质量"), presets, settings.videoPreset) { value -> update { it.copy(videoPreset = value) } }
-                        CopyNotice(settings, t)
-                        Button(onClick = { albumsOnly = false; picker = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                            Text(t("Select albums or media", "选择相册或媒体"))
+                        if (settings.compressionEnabled) {
+                            ProGroup(t("Compression settings", "压缩设置")) {
+                                val presets = listOf("HIGH" to t("High quality", "高画质"), "BALANCED" to t("Balanced", "均衡"), "MAX" to t("Maximum savings", "最小体积"))
+                                ChoiceRow(t("Photo quality", "图片质量"), listOf("SMART" to t("Smart", "智能")) + presets, settings.imagePreset) { value -> update { it.copy(imagePreset = value) } }
+                                ChoiceRow(t("Photo format", "图片格式"), listOf("ORIGINAL" to t("Original", "原格式"), "JPEG" to "JPEG", "PNG" to "PNG", "WEBP" to "WebP", "HEIC" to "HEIC"), settings.imageFormat) { value -> update { it.copy(imageFormat = value) } }
+                                SettingSwitch(t("Keep supported EXIF, including location", "保留支持的 EXIF（包括位置）"), settings.preserveMetadata, !busy) { value -> update { it.copy(preserveMetadata = value) } }
+                                ChoiceRow(t("Video quality", "视频质量"), presets, settings.videoPreset) { value -> update { it.copy(videoPreset = value) } }
+                                ProPanel {
+                                    if (settings.overwriteEnabled) {
+                                        ProHint(t("Choose the output mode when reviewing a batch. Sharing always keeps originals.", "核对批次时可选择输出方式。系统分享始终保留原件。"))
+                                    } else CopyNotice(settings, t)
+                                }
+                                Button(onClick = { albumsOnly = false; picker = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                                    Text(t("Select albums or media", "选择相册或媒体"))
+                                }
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(t("Optimization history", "优化历史"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            TextButton(onClick = { refresh++ }) { Text(t("Refresh", "刷新")) }
+                        }
+                        if (history.isEmpty()) Text(t("No results yet.", "暂无结果。"))
+                        history.forEach { entry ->
+                            val state = when (entry.status) {
+                                "COMPRESSED" -> t("Compressed", "已压缩")
+                                "NO_GAIN" -> t("No savings", "无收益")
+                                "ALREADY_SMALL" -> t("Already small", "本来就小")
+                                "CANCELLED" -> t("Cancelled", "已取消")
+                                "FAILED" -> t("Failed", "失败")
+                                else -> entry.status
+                            }
+                            ProPanel {
+                                Text(entry.displayName, style = MaterialTheme.typography.bodyMedium)
+                                Text("$state · ${entry.originalSize} → ${entry.outputSize ?: "—"} B", style = MaterialTheme.typography.bodySmall)
+                                entry.reason?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            }
+                            Spacer(Modifier.height(2.dp))
                         }
                     }
-                    HorizontalDivider()
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(t("Optimization history", "优化历史"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        TextButton(onClick = { refresh++ }) { Text(t("Refresh", "刷新")) }
-                    }
-                    if (history.isEmpty()) Text(t("No results yet.", "暂无结果。"))
-                    history.forEach { entry ->
-                        val state = when (entry.status) {
-                            "COMPRESSED" -> t("Compressed", "已压缩")
-                            "NO_GAIN" -> t("No savings", "无收益")
-                            "ALREADY_SMALL" -> t("Already small", "本来就小")
-                            "CANCELLED" -> t("Cancelled", "已取消")
-                            "FAILED" -> t("Failed", "失败")
-                            else -> entry.status
-                        }
-                        Column {
-                            Text(entry.displayName, style = MaterialTheme.typography.bodyMedium)
-                            Text("$state · ${entry.originalSize} → ${entry.outputSize ?: "—"} B", style = MaterialTheme.typography.bodySmall)
-                            entry.reason?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    ProGroup(t("About", "关于")) {
+                        ProPanel {
+                            Text(t("Independent fork · Not an official release", "独立分支 · 非官方版本"), style = MaterialTheme.typography.titleSmall)
+                            ProHint(t("Based on ReFra by IacobIonut01 (Apache-2.0)", "基于 IacobIonut01 的 ReFra（Apache-2.0）"))
+                            ProHint(t("Based on Photo Compressor by Abhinav Singh (Apache-2.0)", "基于 Abhinav Singh 的 Photo Compressor（Apache-2.0）"))
                         }
                     }
                 }
@@ -279,19 +314,13 @@ internal fun CopyNotice(settings: ProSettings, t: Translate) {
 }
 
 @Composable
-private fun SettingSwitch(title: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f))
-        Switch(checked, onCheckedChange = change, enabled = enabled)
-    }
-}
-
-@Composable
 private fun ChoiceRow(label: String, values: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
-    Text(label, style = MaterialTheme.typography.labelLarge)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        values.forEach { (value, text) ->
-            FilterChip(selected = value == selected, onClick = { onSelect(value) }, label = { Text(text) })
+    ProPanel {
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            values.forEach { (value, text) ->
+                FilterChip(selected = value == selected, onClick = { onSelect(value) }, label = { Text(text) })
+            }
         }
     }
 }

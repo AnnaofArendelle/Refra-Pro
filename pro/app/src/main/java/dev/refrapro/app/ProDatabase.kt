@@ -33,6 +33,8 @@ data class ProBatchItem(
     val outputUri: String?,
     val reason: String?,
     val dateTaken: Long? = null,
+    val expectedMtime: Long? = null,
+    val expectedSha256: String? = null,
 )
 
 data class ProBatch(
@@ -69,7 +71,7 @@ class ProDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     "refra_pro.db",
     null,
-    2,
+    3,
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -144,10 +146,17 @@ class ProDatabase(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE INDEX idx_history_created ON history(created_at DESC)")
         db.execSQL("CREATE INDEX idx_denials_created ON denials(created_at DESC)")
         addKeepJournal(db)
+        addOverwriteConsent(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) addKeepJournal(db)
+        if (oldVersion < 3) addOverwriteConsent(db)
+    }
+
+    private fun addOverwriteConsent(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE batch_items ADD COLUMN expected_mtime INTEGER")
+        db.execSQL("ALTER TABLE batch_items ADD COLUMN expected_sha256 TEXT")
     }
 
     private fun addKeepJournal(db: SQLiteDatabase) {
@@ -253,8 +262,11 @@ class ProDatabase(context: Context) : SQLiteOpenHelper(
     }
 
     fun createBatch(items: List<ProBatchItem>, mode: String): String {
-        require(items.isNotEmpty() && mode == "KEEP")
-        val settings = CompressionService.snapshot(ProRuntime.settingsStore.load())
+        require(items.isNotEmpty() && mode in setOf("KEEP", "OVERWRITE"))
+        val current = ProRuntime.settingsStore.load()
+        if (mode == "OVERWRITE") require(current.anyCompressionEntry && current.overwriteEnabled &&
+            items.all { it.mediaId > 0 && it.expectedMtime != null && it.expectedSha256?.length == 64 })
+        val settings = CompressionService.snapshot(current)
         val id = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
         writableDatabase.beginTransaction()
@@ -276,6 +288,8 @@ class ProDatabase(context: Context) : SQLiteOpenHelper(
                     put("media_id", item.mediaId)
                     put("original_size", item.originalSize)
                     put("date_taken", item.dateTaken)
+                    put("expected_mtime", item.expectedMtime)
+                    put("expected_sha256", item.expectedSha256)
                     put("status", "QUEUED")
                 })
             }
@@ -315,6 +329,8 @@ class ProDatabase(context: Context) : SQLiteOpenHelper(
                         outputUri = c.getStringOrNull("output_uri"),
                         reason = c.getStringOrNull("reason"),
                         dateTaken = c.getLongOrNull("date_taken"),
+                        expectedMtime = c.getLongOrNull("expected_mtime"),
+                        expectedSha256 = c.getStringOrNull("expected_sha256"),
                     )
                 )
             }

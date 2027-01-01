@@ -71,11 +71,14 @@ class ProGate(
         request: ProUploadRequest, stage: String, destination: File?, snapshot: File?, expectedSha1: String?,
     ): ProGateDecision = withContext(Dispatchers.IO) {
         try {
+            if (OverwriteEngine.isPending(context, request.uri)) {
+                return@withContext deny(request, stage, UploadBlock.PUBLISHING)
+            }
             val policy = settings.load()
             if (!policy.gateActive) return@withContext ProGateDecision.Disabled
             val row = readRow(request)
             val limit = policy.limit(row.mime)
-            if (db.isPublishing(row.uri)) return@withContext deny(request, stage, UploadBlock.PUBLISHING)
+            if (pending(row.uri)) return@withContext deny(request, stage, UploadBlock.PUBLISHING)
             if (row.size > limit && db.artifact(row.id) == null) {
                 return@withContext deny(request, stage, UploadBlock.ORIGINAL)
             }
@@ -101,7 +104,7 @@ class ProGate(
             try {
                 val limit = current.limit(media.mime)
                 val uri = media.uri.toString()
-                if (db.isPublishing(uri)) return@withContext false
+                if (pending(uri)) return@withContext false
                 if (media.size <= limit) return@withContext true
                 if (db.artifact(media.id) == null) return@withContext false
                 val request = ProUploadRequest(media.id, uri, 0)
@@ -115,6 +118,8 @@ class ProGate(
             }
         }
     }
+
+    private fun pending(uri: String): Boolean = db.isPublishing(uri) || OverwriteEngine.isPending(context, uri)
 
     private fun ProSettings.limit(mime: String) = when {
         mime.startsWith("video/") -> videoThresholdBytes
@@ -165,7 +170,7 @@ class ProGate(
         val artifact = if (row.size <= limit) null else db.artifact(row.id)?.let {
             UploadFingerprint(UploadRow(it.mediaId, it.uri, it.mime, it.size, it.mtime), it.sha256)
         }
-        val blocked = uploadBlock(row, readRow(request), limit, bytes.size, bytes.sha256, artifact, db.isPublishing(row.uri))
+        val blocked = uploadBlock(row, readRow(request), limit, bytes.size, bytes.sha256, artifact, pending(row.uri))
         return if (blocked == null) ProGateDecision.Verified(bytes.sha1) else ProGateDecision.Deny(blocked.text)
     }
 
