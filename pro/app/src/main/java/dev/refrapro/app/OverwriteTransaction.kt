@@ -10,6 +10,8 @@ import java.io.InputStream
 internal interface OverwriteTarget {
     fun open(): InputStream
     fun checkInitial(r: OverwriteReceipt)
+    /** Identity and indexed output metadata only; unlike verify this must never repair metadata. */
+    fun checkResult(r: OverwriteReceipt)
     fun write(r: OverwriteReceipt, expected: OverwriteDigest, file: File, beforeWrite: () -> Unit)
     fun verify(r: OverwriteReceipt, original: Boolean)
 }
@@ -83,19 +85,22 @@ internal class OverwriteTransaction(
                 }
             }
             ROLLING_BACK, RECOVERY_REQUIRED -> rollback(r)
-            COMMITTED -> {
-                journal.candidate.delete()
-                if (r.committed > 0 && now() - r.committed >= RETENTION && current() == r.result) {
-                    // Check the live copy, but do not mutate it as part of retention housekeeping.
-                    save(r, EXPIRED)
-                    journal.original.delete()
-                }
-            }
-            EXPIRED -> journal.original.delete()
-            RESTORED, ROLLED_BACK -> {
-                journal.candidate.delete()
-                if (journal.original.exists() && current() == r.original) journal.original.delete()
-            }
+            COMMITTED, EXPIRED, RESTORED, ROLLED_BACK -> Unit
+        }
+    }
+
+    /** Called under the same lock as replace/restore. Legacy EXPIRED may still have a backup
+     * (the old order recorded expiry before unlink); recheck it under the same rules. */
+    fun maintain(blocked: (String) -> Boolean, mutate: (() -> Unit) -> Unit = { it() }) {
+        val r = journal.load()
+        if (r.state != COMMITTED && r.state != EXPIRED) return
+        if (r.manualRestore || r.committed <= 0 || r.committed > now() - RETENTION || blocked(r.uri)) return
+        target.checkResult(r)
+        if (current() != r.result) return
+        target.checkResult(r)
+        mutate {
+            journal.discardCopies()
+            if (r.state == COMMITTED) save(r, EXPIRED)
         }
     }
 

@@ -7,11 +7,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import java.util.Locale
 
-/** Resolve Android resources in non-AppCompat Compose hosts too. No per-cell subscriptions. */
+/** Resolve Android resources in non-AppCompat Compose hosts too. Only provide the badge lookup handle. */
 @Composable
 fun ProRoot(content: @Composable () -> Unit) {
     val language by ProBridge.languageTag.collectAsState()
-    val ids by ProBridge.uploadableIds.collectAsState()
+    val badges by ProBridge.badges.collectAsState()
     val current = LocalConfiguration.current
     val base = LocalContext.current
     val config = remember(current, language) {
@@ -23,7 +23,7 @@ fun ProRoot(content: @Composable () -> Unit) {
     }
     CompositionLocalProvider(
         ProBridge.LocalLanguage provides language,
-        ProBridge.LocalUploadable provides ids,
+        ProBridge.LocalBadges provides badges,
         LocalConfiguration provides config,
         LocalContext provides localized,
         content = content,

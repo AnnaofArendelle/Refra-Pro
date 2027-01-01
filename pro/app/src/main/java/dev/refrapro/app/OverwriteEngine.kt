@@ -36,72 +36,106 @@ internal object OverwriteEngine {
         return OverwriteJournal(dir, ::syncDir)
     }
 
-    private fun journals(context: Context): List<OverwriteJournal> {
+    private var store: OverwriteIndex? = null
+
+    private fun index(context: Context): OverwriteIndex {
         val root = root(context)
-        if (!root.exists()) return emptyList()
-        return checkNotNull(root.listFiles()).filter { it.isDirectory &&
-            (File(it, "journal").exists() || File(it, "original").exists()) }.map { journal(context, it.name) }
+        store?.let { if (it.root == root) return it else it.close() }
+        val app = context.applicationContext
+        return OverwriteIndex(app, root) { journal(app, it) }.also { store = it }
     }
 
-    private var pending: Set<String>? = null
-
-    /** Canonical, volume-qualified URIs. An unreadable journal blocks qualification, not recovery. */
-    @Synchronized fun isPending(context: Context, uri: String): Boolean = try {
-        val known = pending ?: journals(context).map { it.load() }.filter { it.state.pending }
-            .mapTo(mutableSetOf()) { it.uri }.also { pending = it }
-        uri in known || (uri.startsWith("content://media/external/") && known.any {
-            it.substringAfterLast('/') == uri.substringAfterLast('/')
-        })
+    fun hasJournal(context: Context): Boolean = try {
+        !java.nio.file.Files.notExists(root(context).toPath())
     } catch (_: Exception) { true }
 
-    @Synchronized fun history(context: Context): List<OverwriteRecord> = journals(context).map { j ->
-        try {
-            val r = j.load()
-            OverwriteRecord(r.id, r.batchId, r.uri, r.name, r.created, r.state,
-                r.state != OverwriteState.EXPIRED && j.original.isFile && j.original.length() == r.original.size)
-        } catch (_: Exception) {
-            OverwriteRecord(j.dir.name, "", "", "Unreadable journal · ${j.dir.name}", j.dir.lastModified(),
-                OverwriteState.RECOVERY_REQUIRED, false)
-        }
-    }.sortedByDescending { it.createdAt }
+    @Synchronized fun isPending(context: Context, uri: String): Boolean = try {
+        uri.isBlank() || index(context).pending(uri)
+    } catch (_: Exception) { true }
 
-    @Synchronized fun recover(context: Context): List<OverwriteRecord> {
-        pending = null
-        for (j in journals(context)) {
+    @Synchronized fun hasPendingBatch(context: Context, batchId: String): Boolean = try {
+        batchId.isBlank() || index(context).pendingBatch(batchId)
+    } catch (_: Exception) { true }
+
+    @Synchronized fun history(context: Context, limit: Int = 100, before: OverwriteRecord? = null) =
+        index(context).page(limit, before)
+
+    /** A newly unreadable journal must also poison cached negative lookups. */
+    private fun load(context: Context, j: OverwriteJournal): OverwriteReceipt = try {
+        j.load()
+    } catch (error: Exception) {
+        index(context).markUnknown(j.dir.name)
+        ProRuntime.invalidateBadge(null)
+        throw error
+    }
+
+    private fun <T> mutate(context: Context, r: OverwriteReceipt, action: () -> T): T {
+        val id = r.uri.substringAfterLast('/').toLongOrNull()
+        ProRuntime.invalidateBadge(id)
+        return try { index(context).mutate(r.id, action) }
+        finally { ProRuntime.invalidateBadge(id) }
+    }
+
+    @Synchronized fun recover(context: Context) {
+        if (!hasJournal(context)) return
+        val index = index(context)
+        var after = ""
+        while (true) {
+            val id = index.nextPending(after) ?: return
+            after = id
             try {
-                val r = j.load()
-                OverwriteTransaction(j, MediaTarget(context, r.uri)).recover()
+                val j = journal(context, id)
+                val r = load(context, j)
+                if (r.state.pending && !index.pending(r.uri, id)) {
+                    mutate(context, r) { OverwriteTransaction(j, MediaTarget(context, r.uri)).recover() }
+                }
             } catch (_: Exception) {
-                // Missing authorization, unavailable mount or invalid journal: never discard the copy.
-                // The pending/corrupt record remains visible to history() and blocks upload.
+                // Missing grants and corrupt receipts retain the backup and continue blocking use.
             }
         }
-        return history(context)
+    }
+
+    /** Never hold the engine lock across the whole maintenance page. Continue with the last
+     * key even when a target is unavailable; the next periodic pass retries retained copies. */
+    fun maintain(context: Context, limit: Int = 50, before: OverwriteRecord? = null): OverwriteRecord? {
+        val page = synchronized(this) {
+            index(context).page(limit, before, System.currentTimeMillis() - OverwriteTransaction.RETENTION)
+        }
+        for (entry in page) synchronized(this) {
+            try {
+                val j = journal(context, entry.id)
+                val r = load(context, j)
+                val index = index(context)
+                OverwriteTransaction(j, MediaTarget(context, r.uri)).maintain({ index.pending(it) }) { discard ->
+                    index.mutate(r.id, discard)
+                }
+            } catch (_: Exception) {
+                // A changed identity, unavailable provider or failed unlink is not proof of expiry.
+            }
+        }
+        return page.lastOrNull()?.takeIf { page.size == limit }
     }
 
     @Synchronized fun restore(context: Context, id: String) {
-        pending = null
         val j = journal(context, id)
-        val r = j.load()
-        check(journals(context).none {
-            val other = it.load()
-            other.id != r.id && other.uri == r.uri && other.state.pending
-        }) { "Unfinished replacement for this item" }
-        OverwriteTransaction(j, MediaTarget(context, r.uri)).restore()
+        val r = load(context, j)
+        check(!index(context).pending(r.uri, id)) { "Unfinished replacement for this item" }
+        mutate(context, r) { OverwriteTransaction(j, MediaTarget(context, r.uri)).restore() }
     }
 
     /** The UI owns the user-selected destination and closes its stream. Never delete the backup here. */
     @Synchronized fun exportOriginal(context: Context, id: String, output: OutputStream) {
         val j = journal(context, id)
-        val r = j.load()
+        val r = load(context, j)
         check(r.state != OverwriteState.EXPIRED)
         j.export(r, output)
     }
 
     @Synchronized fun committed(context: Context, item: ProBatchItem): ProArtifact? {
-        val r = journals(context).map { it.load() }.singleOrNull {
-            it.uri == item.uri && it.batchId == item.batchId && it.state == OverwriteState.COMMITTED
-        } ?: return null
+        val id = index(context).existing(item.uri, item.batchId) ?: return null
+        val r = load(context, journal(context, id))
+        check(r.uri == item.uri && r.batchId == item.batchId)
+        if (r.state != OverwriteState.COMMITTED) return null
         return MediaTarget(context, item.uri).artifact(r)
     }
 
@@ -109,7 +143,6 @@ internal object OverwriteEngine {
      * Do not accept shared URIs, redacted source bytes, missing consent or a reused item receipt. */
     @Synchronized fun replace(context: Context, item: ProBatchItem, originalSha256: String,
                               output: File, expectedOutputSha256: String, checkConfirmed: () -> Unit): ProArtifact {
-        pending = null
         require(item.mediaId > 0 && item.expectedSha256 == originalSha256 && item.originalSize > 0)
         require(output.isFile && output.canonicalFile.toPath().startsWith(context.cacheDir.canonicalFile.toPath()))
         val target = MediaTarget(context, item.uri)
@@ -118,10 +151,7 @@ internal object OverwriteEngine {
             item.expectedMtime == row.mtime && row.size == item.originalSize && item.dateTaken == row.taken) {
             "Confirmed source changed"
         }
-        check(journals(context).none {
-            val other = it.load()
-            other.uri == item.uri && (other.state.pending || other.batchId == item.batchId)
-        }) { "Existing transaction; check recovery history" }
+        check(index(context).existing(item.uri, item.batchId) == null) { "Existing transaction; check recovery history" }
         checkConfirmed()
         val j = journal(context, UUID.randomUUID().toString())
         val receipt = OverwriteReceipt(j.dir.name, item.batchId, item.uri, item.displayName, item.mime,
@@ -132,9 +162,11 @@ internal object OverwriteEngine {
         check(root(context).usableSpace - (32L shl 20) - receipt.result.size >= item.originalSize) {
             "Not enough space to quarantine the original"
         }
-        check(j.dir.mkdir())
-        syncDir(root(context))
-        val result = OverwriteTransaction(j, target).replace(receipt, output, checkConfirmed)
+        val result = mutate(context, receipt) {
+            check(j.dir.mkdir())
+            syncDir(root(context))
+            OverwriteTransaction(j, target).replace(receipt, output, checkConfirmed)
+        }
         return target.artifact(result)
     }
 }
@@ -176,6 +208,11 @@ private class MediaTarget(context: Context, raw: String) : OverwriteTarget {
     override fun checkInitial(r: OverwriteReceipt) {
         val source = sameItem(r)
         check(source.size == r.original.size && source.mtime == r.mtime && source.taken == r.taken) { "Source changed" }
+    }
+
+    override fun checkResult(r: OverwriteReceipt) {
+        val indexed = sameItem(r)
+        check(indexed.size == r.result.size && indexed.mtime > 0 && (r.taken == null || indexed.taken == r.taken))
     }
 
     override fun open(): InputStream = checkNotNull(resolver.openInputStream(original))

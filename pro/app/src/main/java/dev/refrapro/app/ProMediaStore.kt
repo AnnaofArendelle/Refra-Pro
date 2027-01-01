@@ -37,6 +37,46 @@ internal object ProMediaStore {
     fun queryById(context: Context, id: Long): LocalMediaRecord? =
         (queryCollection(context, false, 2, id) + queryCollection(context, true, 2, id)).singleOrNull()
 
+    /** A single indexed lookup. Resolve the synthetic external volume only for a unique row. */
+    fun badgeRow(context: Context, mediaId: Long, uri: Uri): Pair<LocalMediaRecord, Long?>? {
+        if (badgeId(uri) != mediaId) return null
+        val volume = uri.pathSegments.first()
+        if (volume == MediaStore.VOLUME_INTERNAL) return null
+        val columns = mutableListOf(Col._ID, Col.DISPLAY_NAME, Col.MIME_TYPE, Col.SIZE, Col.DATE_MODIFIED,
+            Col.RELATIVE_PATH, Col.DATE_TAKEN, Col.VOLUME_NAME, MediaStore.Files.FileColumns.MEDIA_TYPE)
+        if (Build.VERSION.SDK_INT >= 30) columns += Col.GENERATION_MODIFIED
+        val selection = "${Col._ID}=? AND ${Col.IS_PENDING}=0" +
+            if (Build.VERSION.SDK_INT >= 30) " AND ${Col.IS_TRASHED}=0" else ""
+        return context.contentResolver.query(MediaStore.Files.getContentUri(volume), columns.toTypedArray(),
+            selection, arrayOf(mediaId.toString()), null)?.use { c ->
+            if (c.count != 1 || !c.moveToFirst() || c.getLong(0) != mediaId) return null
+            val actual = c.getString(7) ?: return null
+            if (actual == MediaStore.VOLUME_INTERNAL || (volume != MediaStore.VOLUME_EXTERNAL && volume != actual)) return null
+            val video = when (c.getInt(8)) {
+                MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE -> false
+                MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> true
+                else -> return null
+            }
+            val mime = c.getString(2) ?: return null
+            if (!mime.startsWith(if (video) "video/" else "image/")) return null
+            if (uri != ContentUris.withAppendedId(collection(video, volume), mediaId) &&
+                uri != MediaStore.Files.getContentUri(volume, mediaId)) return null
+            val canonical = ContentUris.withAppendedId(collection(video, actual), mediaId)
+            LocalMediaRecord(mediaId, canonical, c.getString(1) ?: "media", mime, c.getLong(3),
+                c.getLong(4) * 1000L, c.getLong(6).takeIf { it > 0 }, c.getString(5), video) to
+                if (Build.VERSION.SDK_INT >= 30) c.getLong(9) else null
+        }
+    }
+
+    fun badgeId(uri: Uri?): Long? {
+        if (uri == null || uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY ||
+            uri.query != null || uri.fragment != null) return null
+        val path = uri.pathSegments
+        if (!(path.size == 3 && path[1] == "file") &&
+            !(path.size == 4 && (path[1] == "images" || path[1] == "video") && path[2] == "media")) return null
+        return path.last().toLongOrNull()?.takeIf { it > 0 }
+    }
+
     private fun queryCollection(context: Context, video: Boolean, limit: Int, id: Long? = null): List<LocalMediaRecord> {
         val columns = arrayOf(Col._ID, Col.DISPLAY_NAME, Col.MIME_TYPE, Col.SIZE, Col.DATE_MODIFIED,
             Col.RELATIVE_PATH, Col.DATE_TAKEN, Col.VOLUME_NAME)

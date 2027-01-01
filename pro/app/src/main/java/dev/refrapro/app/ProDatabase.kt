@@ -56,6 +56,7 @@ data class ProHistoryEntry(
     val originalSize: Long,
     val outputSize: Long?,
     val createdAt: Long,
+    val statusCounts: Map<String, Int>? = null,
 )
 
 data class ProDenial(
@@ -71,8 +72,10 @@ class ProDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     "refra_pro.db",
     null,
-    3,
+    4,
 ) {
+    private val app = context.applicationContext
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -147,11 +150,83 @@ class ProDatabase(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE INDEX idx_denials_created ON denials(created_at DESC)")
         addKeepJournal(db)
         addOverwriteConsent(db)
+        migrateRetention(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) addKeepJournal(db)
         if (oldVersion < 3) addOverwriteConsent(db)
+        if (oldVersion < 4) migrateRetention(db)
+    }
+
+    private fun migrateRetention(db: SQLiteDatabase) {
+        val migrated = System.currentTimeMillis()
+        RetentionSql.MIGRATE.split(';').filter { it.isNotBlank() }.forEach {
+            if (it.contains("?1")) db.execSQL(it.trim(), arrayOf(migrated)) else db.execSQL(it.trim())
+        }
+    }
+
+    private data class Expired(val id: String, val completed: Long, val mode: String)
+
+    internal fun prune(now: Long = System.currentTimeMillis()) {
+        val db = writableDatabase
+        val cutoff = now - 30L * 24 * 60 * 60 * 1000
+        var completed = -1L
+        var id = ""
+        while (true) {
+            val expired = db.rawQuery(RetentionSql.EXPIRED,
+                arrayOf(completed.toString(), id, cutoff.toString())).use { c ->
+                buildList { while (c.moveToNext()) add(Expired(c.getString(0), c.getLong(1), c.getString(2))) }
+            }
+            if (expired.isEmpty()) break
+            for (batch in expired) {
+                id = batch.id
+                completed = batch.completed
+                // Never take the journal lock while a database transaction or cursor is open.
+                if (batch.mode == "OVERWRITE" && OverwriteEngine.hasPendingBatch(app, id)) continue
+                pruneBatch(db, id)
+            }
+        }
+        // Also bound existing accounts that have had no writes since upgrading from v3.
+        var account: String? = null
+        while (true) {
+            val next = db.rawQuery(if (account == null) "SELECT MIN(config_id) FROM denials"
+                else "SELECT MIN(config_id) FROM denials WHERE config_id>?",
+                account?.let { arrayOf(it) }).use { if (it.moveToFirst()) it.getString(0) else null } ?: break
+            trimDenials(db, next.toLong())
+            account = next
+        }
+    }
+
+    private fun pruneBatch(db: SQLiteDatabase, id: String) {
+        db.execSQL(RetentionSql.SUMMARIZE, arrayOf(id))
+        db.compileStatement(RetentionSql.DELETE_HISTORY).use { statement ->
+            statement.bindString(1, id)
+            while (statement.executeUpdateDelete() == BATCH_PAGE_SIZE) { /* each chunk commits separately */ }
+        }
+        var lower = ""
+        while (true) {
+            val keys = db.rawQuery(RetentionSql.URI_RANGE, arrayOf(id, lower)).use { c ->
+                buildList { while (c.moveToNext()) add(c.getString(0)) }
+            }
+            if (keys.isEmpty()) break
+            val upper = keys[minOf(BATCH_PAGE_SIZE, keys.size) - 1]
+            db.beginTransaction()
+            try {
+                db.execSQL(RetentionSql.DELETE_PUBLICATIONS, arrayOf(id, lower, upper))
+                db.execSQL(RetentionSql.DELETE_ITEMS, arrayOf(id, lower, upper))
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+            lower = keys.getOrNull(BATCH_PAGE_SIZE) ?: break
+        }
+        db.execSQL(RetentionSql.DELETE_BATCH, arrayOf(id))
+    }
+
+    private fun trimDenials(db: SQLiteDatabase, account: Long) {
+        db.compileStatement(RetentionSql.TRIM_DENIALS).use { statement ->
+            statement.bindLong(1, account)
+            while (statement.executeUpdateDelete() == BATCH_PAGE_SIZE) { /* more v3 rows may remain */ }
+        }
     }
 
     private fun addOverwriteConsent(db: SQLiteDatabase) {
@@ -207,6 +282,7 @@ class ProDatabase(context: Context) : SQLiteOpenHelper(
     internal fun bindDestination(item: ProBatchItem, destination: String) {
         check(writableDatabase.update("publications", ContentValues().apply { put("destination", destination) },
             "batch_id=? AND source_uri=? AND destination IS NULL", arrayOf(item.batchId, item.uri)) == 1)
+        ProRuntime.invalidateBadge(null)
     }
 
     fun isPublishing(uri: String): Boolean = readableDatabase.rawQuery(
@@ -225,25 +301,39 @@ class ProDatabase(context: Context) : SQLiteOpenHelper(
                 put("reason", reason)
                 put("output_uri", artifact?.uri)
             }, "batch_id=? AND uri=? AND status IN ('QUEUED','PROCESSING','SAVING')", arrayOf(item.batchId, item.uri))
-            check(changed == 1)
-            if (artifact != null) upsertArtifact(artifact)
+            if (changed == 0) return // A redelivery must not record history or replace an artifact twice.
+            if (artifact != null) writeArtifact(artifact)
             insertHistory(ProHistoryEntry(0, item.batchId, item.displayName, item.uri, artifact?.uri,
                 status, reason, item.originalSize, artifact?.size, System.currentTimeMillis()))
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+        if (artifact != null) ProRuntime.invalidateBadge(artifact.mediaId)
     }
 
     fun artifact(mediaId: Long): ProArtifact? = readableDatabase.query(
         "artifacts", null, "media_id = ?", arrayOf(mediaId.toString()), null, null, null
     ).use { c -> if (c.moveToFirst()) c.toArtifact() else null }
 
-    fun artifacts(): List<ProArtifact> = readableDatabase.query(
-        "artifacts", null, null, null, null, null, "created_at DESC"
-    ).use { c ->
-        buildList { while (c.moveToNext()) add(c.toArtifact()) }
+    internal fun artifactPage(afterId: Long, limit: Int): List<ProArtifact> = readableDatabase.query(
+        "artifacts", null, "media_id > ?", arrayOf(afterId.toString()), null, null, "media_id",
+        limit.coerceIn(1, BATCH_PAGE_SIZE).toString(),
+    ).use { c -> buildList { while (c.moveToNext()) add(c.toArtifact()) } }
+
+    internal fun removeArtifactIfUnchanged(value: ProArtifact): Boolean {
+        val removed = writableDatabase.delete("artifacts",
+            "media_id=? AND uri=? AND sha256=? AND size=? AND mtime=? AND mime=? AND display_name=? AND created_at=?",
+            arrayOf(value.mediaId.toString(), value.uri, value.sha256, value.size.toString(),
+                value.mtime.toString(), value.mime, value.displayName, value.createdAt.toString())) == 1
+        if (removed) ProRuntime.invalidateBadge(value.mediaId)
+        return removed
     }
 
     fun upsertArtifact(value: ProArtifact) {
+        writeArtifact(value)
+        ProRuntime.invalidateBadge(value.mediaId)
+    }
+
+    private fun writeArtifact(value: ProArtifact) {
         val cv = ContentValues().apply {
             put("media_id", value.mediaId)
             put("uri", value.uri)
@@ -259,6 +349,7 @@ class ProDatabase(context: Context) : SQLiteOpenHelper(
 
     fun removeArtifact(mediaId: Long) {
         writableDatabase.delete("artifacts", "media_id = ?", arrayOf(mediaId.toString()))
+        ProRuntime.invalidateBadge(mediaId)
     }
 
     fun createBatch(items: List<ProBatchItem>, mode: String): String {
@@ -312,8 +403,14 @@ class ProDatabase(context: Context) : SQLiteOpenHelper(
         )
     }
 
-    fun batchItems(batchId: String): List<ProBatchItem> = readableDatabase.query(
-        "batch_items", null, "batch_id = ?", arrayOf(batchId), null, null, "uri"
+    internal fun batchCounts(batchId: String): Map<String, Int> = readableDatabase.rawQuery(
+        "SELECT status, COUNT(*) FROM batch_items WHERE batch_id=? GROUP BY status", arrayOf(batchId)
+    ).use { rows -> buildMap { while (rows.moveToNext()) put(rows.getString(0), rows.getInt(1)) } }
+
+    internal fun batchPage(batchId: String, afterUri: String?, limit: Int): List<ProBatchItem> = readableDatabase.query(
+        "batch_items", null, if (afterUri == null) "batch_id=?" else "batch_id=? AND uri>?",
+        if (afterUri == null) arrayOf(batchId) else arrayOf(batchId, afterUri), null, null, "uri",
+        limit.coerceIn(1, BATCH_PAGE_SIZE).toString(),
     ).use { c ->
         buildList {
             while (c.moveToNext()) {
@@ -337,21 +434,19 @@ class ProDatabase(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    fun updateItem(batchId: String, uri: String, status: String, outputUri: String? = null, reason: String? = null) {
-        writableDatabase.update(
-            "batch_items",
-            ContentValues().apply {
-                put("status", status)
-                if (outputUri != null) put("output_uri", outputUri)
-                if (reason != null) put("reason", reason)
-            },
-            "batch_id = ? AND uri = ?",
-            arrayOf(batchId, uri),
-        )
+    internal fun updateItem(batchId: String, uri: String, status: String) {
+        require(status == "PROCESSING" || status == "SAVING")
+        check(writableDatabase.update("batch_items", ContentValues().apply { put("status", status) },
+            "batch_id=? AND uri=? AND status IN ('QUEUED','PROCESSING')", arrayOf(batchId, uri)) == 1)
     }
 
-    fun updateBatchStatus(id: String, status: String) {
-        writableDatabase.update("batches", ContentValues().apply { put("status", status) }, "id = ?", arrayOf(id))
+    internal fun updateBatchStatus(id: String, status: String) {
+        val terminal = status != "RUNNING"
+        check(writableDatabase.update("batches", ContentValues().apply {
+            put("status", status)
+            if (terminal) put("completed_at", System.currentTimeMillis())
+        }, "id=? AND status IN ('QUEUED','RUNNING')", arrayOf(id)) == 1)
+        if (terminal) ProMaintenanceWorker.schedule(app)
     }
 
     fun insertHistory(entry: ProHistoryEntry) {
@@ -368,8 +463,13 @@ class ProDatabase(context: Context) : SQLiteOpenHelper(
         })
     }
 
-    fun history(limit: Int = 100): List<ProHistoryEntry> = readableDatabase.query(
-        "history", null, null, null, null, null, "created_at DESC", limit.toString()
+    fun history(limit: Int = 100, before: ProHistoryEntry? = null): List<ProHistoryEntry> = readableDatabase.query(
+        "history", null,
+        // During resumable deletion, show the summary rather than also showing its remaining rows.
+        "(status='SUMMARY' OR NOT EXISTS (SELECT 1 FROM history s WHERE s.batch_id=history.batch_id AND s.status='SUMMARY'))" +
+            if (before == null) "" else " AND (created_at,id)<(?,?)",
+        before?.let { arrayOf(it.createdAt.toString(), it.id.toString()) }, null, null,
+        "created_at DESC, id DESC", limit.coerceIn(1, BATCH_PAGE_SIZE).toString()
     ).use { c ->
         buildList {
             while (c.moveToNext()) {
@@ -384,6 +484,9 @@ class ProDatabase(context: Context) : SQLiteOpenHelper(
                         reason = c.getStringOrNull("reason"),
                         originalSize = c.getLong(c.getColumnIndexOrThrow("original_size")),
                         outputSize = c.getLongOrNull("output_size"),
+                        statusCounts = c.getStringOrNull("status_counts")?.split(',')?.associate {
+                            it.substringBefore(':') to it.substringAfter(':').toInt()
+                        },
                         createdAt = c.getLong(c.getColumnIndexOrThrow("created_at")),
                     )
                 )
@@ -393,22 +496,28 @@ class ProDatabase(context: Context) : SQLiteOpenHelper(
 
     fun recordDenial(configId: Long, mediaId: Long, stage: String, reason: String) {
         val db = writableDatabase
-        db.delete(
-            "denials",
-            "config_id = ? AND media_id = ? AND stage = ? AND reason = ?",
-            arrayOf(configId.toString(), mediaId.toString(), stage, reason),
-        )
-        db.insert("denials", null, ContentValues().apply {
-            put("config_id", configId)
-            put("media_id", mediaId)
-            put("stage", stage)
-            put("reason", reason)
-            put("created_at", System.currentTimeMillis())
-        })
+        db.beginTransaction()
+        try {
+            db.delete(
+                "denials",
+                "config_id = ? AND media_id = ? AND stage = ? AND reason = ?",
+                arrayOf(configId.toString(), mediaId.toString(), stage, reason),
+            )
+            db.insertOrThrow("denials", null, ContentValues().apply {
+                put("config_id", configId)
+                put("media_id", mediaId)
+                put("stage", stage)
+                put("reason", reason)
+                put("created_at", System.currentTimeMillis())
+            })
+            trimDenials(db, configId)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        ProMaintenanceWorker.schedule(app)
     }
 
     fun denials(limit: Int = 200): List<ProDenial> = readableDatabase.query(
-        "denials", null, null, null, null, null, "created_at DESC", limit.toString()
+        "denials", null, null, null, null, null, "created_at DESC, id DESC", limit.toString()
     ).use { c ->
         buildList {
             while (c.moveToNext()) {

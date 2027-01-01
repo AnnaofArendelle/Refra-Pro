@@ -38,11 +38,18 @@ class OverwriteTransactionTest {
         }
         fun start(confirm: () -> Unit = {}) = OverwriteTransaction(journal, this) { time }.replace(r, candidate, confirm)
         // New objects simulate restart; no in-memory state survives the interruption.
-        fun restart() = OverwriteTransaction(OverwriteJournal(dir) {}, this) { time }.recover()
+        var identityMatches = true
+        var blocked = false
+        fun maintain() = OverwriteTransaction(OverwriteJournal(dir) {}, this) { time }.maintain({ blocked })
+        fun restart() {
+            OverwriteTransaction(OverwriteJournal(dir) {}, this) { time }.recover()
+            maintain()
+        }
         fun restore() = OverwriteTransaction(journal, this).restore()
         fun state() = journal.load().state
         override fun open() = if (canRead) live.inputStream() else throw SecurityException("read grant lost")
         override fun checkInitial(r: OverwriteReceipt) { check(live.contentEquals(old)) }
+        override fun checkResult(r: OverwriteReceipt) { check(identityMatches) }
         override fun write(r: OverwriteReceipt, expected: OverwriteDigest, file: File, beforeWrite: () -> Unit) {
             before()
             if (!canWrite) throw SecurityException("write grant lost")
@@ -213,6 +220,51 @@ class OverwriteTransactionTest {
         check(runCatching { restart() }.isFailure)
         check(runCatching { restore() }.isFailure)
         check(writes == 1 && live.contentEquals(new) && hasOriginal())
+    }
+
+    @Test fun maintenanceRejectsConcurrentRecoveryAndReusedMediaIdEvenWithIdenticalBytes() = fixture {
+        start()
+        time += OverwriteTransaction.RETENTION
+        blocked = true
+        canRead = false
+        maintain() // no read grant needed to reject a blocked target
+        check(state() == COMMITTED && hasOriginal())
+        canRead = true
+        blocked = false
+        identityMatches = false
+        check(runCatching { maintain() }.isFailure)
+        check(state() == COMMITTED && hasOriginal())
+        identityMatches = true
+        maintain()
+        check(state() == EXPIRED && writes == 1 && verified == 1 && live.contentEquals(new))
+    }
+
+    @Test fun coldRecoveryDoesNotExpireAndUnlinkFailureRetriesWithoutMediaWrites() = fixture {
+        start()
+        time += OverwriteTransaction.RETENTION
+        OverwriteTransaction(journal, this) { time }.recover()
+        check(state() == COMMITTED && hasOriginal())
+        check(journal.candidate.mkdir()) // not a regular file: fail closed before deleting the original
+        check(runCatching { maintain() }.isFailure)
+        check(state() == COMMITTED && hasOriginal())
+        check(journal.candidate.delete())
+        maintain()
+        check(state() == EXPIRED && !journal.original.exists() && writes == 1 && verified == 1)
+    }
+
+    @Test fun legacyExpiredWithBackupRechecksFingerprintAndPendingBeforeRetry() = fixture {
+        journal.save(start().copy(state = EXPIRED))
+        time += OverwriteTransaction.RETENTION
+        live = new.clone().also { it[0]++ }
+        maintain()
+        check(hasOriginal())
+        live = new.clone()
+        blocked = true
+        maintain()
+        check(hasOriginal())
+        blocked = false
+        maintain()
+        check(!journal.original.exists() && writes == 1 && live.contentEquals(new))
     }
 
     @Test fun damagedQuarantineNeverOverwritesAGoodResult() = fixture {

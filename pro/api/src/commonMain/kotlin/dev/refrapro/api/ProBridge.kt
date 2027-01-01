@@ -5,6 +5,10 @@
 package dev.refrapro.api
 
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onVisibilityChanged
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -14,7 +18,20 @@ import kotlinx.coroutines.flow.StateFlow
  * defaults, so upstream behaviour is unchanged.
  */
 object ProBridge {
-    val LocalUploadable = compositionLocalOf { emptySet<Long>() }
+    data class BadgeRequest(val mediaId: Long, val uri: String, val fingerprint: String)
+
+    fun interface BadgeSource {
+        fun observe(request: BadgeRequest): Flow<Boolean>
+    }
+
+    /** Lazy grids may compose and retain offscreen cells. Do not query during prefetch. */
+    class BadgeVisibility {
+        private val visible = mutableStateOf(false)
+        val isVisible get() = visible.value
+        val modifier = Modifier.onVisibilityChanged(minFractionVisible = 0.01f) { visible.value = it }
+    }
+
+    val LocalBadges = compositionLocalOf<BadgeSource?> { null }
     val LocalLanguage = compositionLocalOf { "" }
 
     /** Master switch. False by default and whenever the user disables Refra Pro. */
@@ -25,9 +42,9 @@ object ProBridge {
     val badgeEnabled: StateFlow<Boolean> get() = _badgeEnabled
     private val _badgeEnabled = MutableStateFlow(false)
 
-    /** MediaStore ids whose current content is allowed to be uploaded. */
-    val uploadableIds: StateFlow<Set<Long>> get() = _uploadableIds
-    private val _uploadableIds = MutableStateFlow<Set<Long>>(emptySet())
+    /** Stable provider only. Badge results never pass through the root composition. */
+    val badges: StateFlow<BadgeSource?> get() = _badges
+    private val _badges = MutableStateFlow<BadgeSource?>(null)
 
     /** Selected app language tag, or empty for the platform default. */
     val languageTag: StateFlow<String> get() = _languageTag
@@ -44,12 +61,12 @@ object ProBridge {
     fun publishRuntime(
         enabled: Boolean,
         badgeEnabled: Boolean,
-        uploadableIds: Set<Long>,
+        badgeSource: BadgeSource?,
         languageTag: String,
     ) {
         _enabled.value = enabled
         _badgeEnabled.value = badgeEnabled
-        _uploadableIds.value = uploadableIds
+        _badges.value = badgeSource.takeIf { enabled && badgeEnabled }
         _languageTag.value = languageTag
     }
 
@@ -57,7 +74,7 @@ object ProBridge {
     fun clearRuntime() {
         _enabled.value = false
         _badgeEnabled.value = false
-        _uploadableIds.value = emptySet()
+        _badges.value = null
         _languageTag.value = ""
         settingsOpener = null
     }

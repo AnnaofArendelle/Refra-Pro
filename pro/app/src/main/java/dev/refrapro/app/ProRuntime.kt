@@ -33,11 +33,37 @@ object ProRuntime {
     private var ready = false
     private var observing = false
     private var scheduler = false
-    private var refreshJob: Job? = null
-    private var generation = 0L
+    private data class BadgeKey(
+        val request: ProBridge.BadgeRequest,
+        val row: LocalMediaRecord,
+        val generationModified: Long?,
+        val policy: ProSettings,
+        val artifact: ProArtifact?,
+    )
+
+    private val badges = ProBadgeCache<BadgeKey>()
+    private val badgeSource = ProBridge.BadgeSource { request ->
+        badges.observe(request.mediaId, read = { badgeKey(request) }) { key ->
+            gate.isEligibleForBadge(key.row, key.policy)
+        }
+    }
+
+    private fun badgeKey(request: ProBridge.BadgeRequest): BadgeKey? {
+        val policy = settingsStore.load()
+        if (!policy.badgeActive) return null
+        val (item, generation) = ProMediaStore.badgeRow(app, request.mediaId, Uri.parse(request.uri)) ?: return null
+        if (policy.enabledAlbums.isNotEmpty() && item.relativePath.orEmpty() !in policy.enabledAlbums) return null
+        val uri = item.uri.toString()
+        if (db.isPublishing(uri) || OverwriteEngine.isPending(app, uri)) return null
+        return BadgeKey(request, item, generation, policy, db.artifact(item.id))
+    }
+
+    fun invalidateBadge(mediaId: Long? = null) = badges.invalidate(mediaId)
+
     private val observer = object : ContentObserver(main) {
-        override fun onChange(selfChange: Boolean) = refreshNow()
-        override fun onChange(selfChange: Boolean, uri: Uri?) = refreshNow()
+        override fun onChange(selfChange: Boolean) = badges.invalidate(debounce = true)
+        override fun onChange(selfChange: Boolean, uri: Uri?) =
+            badges.invalidate(ProMediaStore.badgeId(uri), debounce = true)
     }
 
     @Synchronized fun init(context: Context) {
@@ -57,6 +83,7 @@ object ProRuntime {
 
     fun schedulerReady() {
         scheduler = true
+        if (ready) ProMaintenanceWorker.schedule(app)
         if (ready) recoverIfEnabled()
     }
 
@@ -89,12 +116,9 @@ object ProRuntime {
         }
         if (observing != settings.badgeActive) {
             if (observing) app.contentResolver.unregisterContentObserver(observer)
-            else app.contentResolver.registerContentObserver(MediaStore.Files.getContentUri("external"), true, observer)
+            // Watch both synthetic external and concrete (including removable) volumes.
+            else app.contentResolver.registerContentObserver(Uri.parse("content://${MediaStore.AUTHORITY}"), true, observer)
             observing = settings.badgeActive
-            if (observing) {
-                app.contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
-                app.contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
-            }
         }
         gate.refreshDenials()
         refreshNow()
@@ -107,26 +131,8 @@ object ProRuntime {
             return
         }
         val config = settingsStore.load()
-        val ticket = ++generation
-        refreshJob?.cancel()
+        badges.invalidate()
         val tag = config.languageTag.takeIf { config.enabled }.orEmpty()
-        // Invalidate synchronously; cancelled reads must never republish stale badges.
-        ProBridge.publishRuntime(config.enabled, config.badgeActive, emptySet(), tag)
-        if (!config.badgeActive) return
-        refreshJob = scope.launch {
-            delay(100)
-            try {
-                val ids = mutableSetOf<Long>()
-                for (item in ProMediaStore.queryAll(app, Int.MAX_VALUE)) {
-                    ensureActive()
-                    if (config.enabledAlbums.isNotEmpty() && item.relativePath.orEmpty() !in config.enabledAlbums) continue
-                    if (gate.isEligibleForBadge(item, config)) ids.add(item.id)
-                }
-                withContext(Dispatchers.Main) {
-                    if (ticket == generation) ProBridge.publishRuntime(true, true, ids, tag)
-                }
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { Log.w("RefraPro", "Badge verification unavailable", e) }
-        }
+        ProBridge.publishRuntime(config.enabled, config.badgeActive, badgeSource, tag)
     }
 }

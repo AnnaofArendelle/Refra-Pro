@@ -139,8 +139,19 @@ fun <T : Media> MediaImage(
     val pendingRotation = rotationEntry?.pending
     val contentRevision by rememberedDerivedState(media.id) { MediaContentRevisions.revisionOf(media.id) }
     // REFRA_PRO_HOOK_BEGIN H4
-    val showProUploadable = !selectionState && !media.isCloud && !media.isEncrypted &&
-        media.id in ProBridge.LocalUploadable.current
+    val badgeSource = if (!selectionState && !media.isCloud && !media.isEncrypted) ProBridge.LocalBadges.current else null
+    val badgeVisibility = if (badgeSource != null) remember { ProBridge.BadgeVisibility() } else null
+    @Suppress("NAME_SHADOWING")
+    val modifier = if (badgeVisibility != null) modifier.then(badgeVisibility.modifier) else modifier
+    val showProUploadable = if (badgeSource != null && badgeVisibility?.isVisible == true) {
+        val request = ProBridge.BadgeRequest(
+            media.id, media.getUri().toString(), "${media.timestamp}:${media.size}:${media.mimeType}:$contentRevision"
+        )
+        // A recycled cell must never show the previous item's last result.
+        androidx.compose.runtime.key(badgeSource, request) {
+            remember { badgeSource.observe(request) }.collectAsStateWithLifecycle(initialValue = false).value
+        }
+    } else false
     // REFRA_PRO_HOOK_END H4
 
     val selectedSize: Dp

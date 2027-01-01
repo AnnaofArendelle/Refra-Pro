@@ -37,16 +37,25 @@ class ProGate(
     override val denials: StateFlow<List<ProUploadDenial>> = reports
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    fun refreshDenials() {
+    private val reportUpdates = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    init {
         scope.launch {
-            synchronized(reports) {
-                reports.value = try {
-                    if (settings.load().gateActive) recent() else emptyList()
-                } catch (_: Exception) {
-                    reports.value
+            for (update in reportUpdates) {
+                kotlinx.coroutines.delay(250)
+                reportUpdates.tryReceive()
+                synchronized(reports) {
+                    reports.value = try {
+                        if (settings.load().gateActive) recent() else emptyList()
+                    } catch (_: Exception) { reports.value }
                 }
             }
         }
+    }
+
+    fun refreshDenials() {
+        if (!settings.load().gateActive) reports.value = emptyList()
+        reportUpdates.trySend(Unit)
     }
 
     private fun recent() = db.denials().map {
@@ -57,7 +66,7 @@ class ProGate(
         synchronized(reports) {
             try {
                 db.recordDenial(request.configId, request.mediaId, stage, reason.text)
-                reports.value = if (settings.load().gateActive) recent() else emptyList()
+                reportUpdates.trySend(Unit)
             } catch (_: Exception) {
                 // A failed settings/database read is not equivalent to an explicit opt-out.
                 val entry = ProUploadDenial(request.configId, request.mediaId, stage, reason.text, System.currentTimeMillis())

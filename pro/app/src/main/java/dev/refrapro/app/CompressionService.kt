@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
@@ -97,16 +98,21 @@ class KeepWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 
     private suspend fun runBatch(batch: ProBatch) {
-        val items = db.batchItems(batch.id)
         val settings = db.batchOptions(batch.id)?.let(CompressionService::options)
         val overwrite = batch.mode == "OVERWRITE"
         val active = enabled(overwrite)
-        if (active) setForeground(notification(0, items.size))
         db.updateBatchStatus(batch.id, "RUNNING")
         val work = File(applicationContext.cacheDir, "refrapro-work/${batch.id}")
-        for ((index, item) in items.withIndex()) {
-            currentCoroutineContext().ensureActive()
-            if (item.status !in KeepPolicy.terminal) {
+        val job = currentCoroutineContext()
+        val pager = BatchPager(
+            total = batch.total,
+            counts = { db.batchCounts(batch.id) },
+            page = { after, limit -> db.batchPage(batch.id, after, limit) },
+            elapsedMillis = SystemClock::elapsedRealtime,
+        )
+        val status = pager.run(
+            commit = { item ->
+                job.ensureActive()
                 val receipt = if (overwrite) OverwriteEngine.committed(applicationContext, item) else null
                 if (receipt != null) {
                     db.finish(item, "COMPRESSED", "Original replaced · 原件已覆盖", receipt)
@@ -125,18 +131,16 @@ class KeepWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     }
                     db.finish(item, outcome.status, outcome.reason, outcome.artifact)
                 }
-            }
-            // Cleanup follows terminal commit, including the crash window just after that commit.
-            stagedFile(item)?.delete()
-            if (active && enabled(overwrite)) setForeground(notification(index + 1, items.size))
-        }
-        val statuses = db.batchItems(batch.id).map { it.status }
-        check(statuses.all { it in KeepPolicy.terminal })
-        db.updateBatchStatus(batch.id, when {
-            statuses.all { it == "CANCELLED" } -> "CANCELLED"
-            statuses.all { it == "FAILED" } -> "FAILED"
-            else -> "DONE"
-        })
+            },
+            cleanup = { item ->
+                job.ensureActive()
+                stagedFile(item)?.delete()
+            },
+            progress = { done ->
+                if (active && enabled(overwrite)) setForeground(notification(done, batch.total))
+            },
+        )
+        db.updateBatchStatus(batch.id, status)
         ProRuntime.refreshNow()
     }
 

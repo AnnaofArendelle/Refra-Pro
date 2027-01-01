@@ -24,6 +24,7 @@ internal enum class OverwriteState {
 internal data class OverwriteRecord(
     val id: String, val batchId: String, val uri: String, val displayName: String,
     val createdAt: Long, val state: OverwriteState, val canExport: Boolean,
+    val dueKey: Long? = null, // maintenance cursor: commit time, not history creation time
 ) {
     val canRestore get() = canExport && state in setOf(OverwriteState.COMMITTED, OverwriteState.RECOVERY_REQUIRED)
 }
@@ -58,6 +59,21 @@ internal class OverwriteJournal(val dir: File, private val syncDir: (File) -> Un
     val original = File(dir, "original")
     val candidate = File(dir, "candidate")
     private val record = File(dir, "journal")
+
+    private fun absent(file: File) = Files.notExists(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+    fun copiesAbsent() = absent(original) && absent(candidate)
+    fun empty() = absent(record) && copiesAbsent()
+
+    /** Only private paths. A failed unlink must not turn a still-usable backup into EXPIRED. */
+    fun discardCopies() {
+        for (file in listOf(candidate, original)) {
+            if (!absent(file)) {
+                check(Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                Files.delete(file.toPath())
+            }
+        }
+        syncDir(dir)
+    }
 
     fun save(r: OverwriteReceipt) {
         require(dir.name == r.id)

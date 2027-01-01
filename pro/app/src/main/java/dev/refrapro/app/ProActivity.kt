@@ -59,6 +59,8 @@ class ProActivity : AppCompatActivity() {
     }
 }
 
+private enum class HistoryPage { OPTIMIZATION, RECOVERY }
+
 @Composable
 private fun ProScreen(activity: ProActivity, initial: ProSettings, incoming: List<Uri>?) {
     var settings by remember { mutableStateOf(initial) }
@@ -74,24 +76,13 @@ private fun ProScreen(activity: ProActivity, initial: ProSettings, incoming: Lis
     var albumsOnly by rememberSaveable { mutableStateOf(false) }
     var submitted by rememberSaveable { mutableStateOf(false) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
-    var history by remember { mutableStateOf(emptyList<ProHistoryEntry>()) }
-    var refresh by remember { mutableIntStateOf(0) }
+    var historyPage by rememberSaveable { mutableStateOf<HistoryPage?>(null) }
+    val settingsScroll = rememberScrollState()
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(message) {
         val text = message ?: return@LaunchedEffect
         snack.showSnackbar(text)
         message = null
-    }
-    LaunchedEffect(refresh, settings.enabled, picker, incoming) {
-        if (settings.enabled && !picker && incoming == null) {
-            try {
-                history = withContext(Dispatchers.IO) { ProRuntime.db.history(100) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                message = t("Cannot load history.", "无法读取历史。")
-            }
-        }
     }
 
     fun update(transform: (ProSettings) -> ProSettings) {
@@ -137,7 +128,6 @@ private fun ProScreen(activity: ProActivity, initial: ProSettings, incoming: Lis
                 }
                 submitted = incoming != null
                 picker = false
-                refresh++
                 message = if (scheduled) t("Queued. Originals will be kept.", "已加入队列，将保留原件。")
                 else t("Batch saved but could not start. Reopen the app and check history.", "批次已保存但未能启动。请重新打开应用，查看历史。")
             } catch (e: CancellationException) {
@@ -173,7 +163,6 @@ private fun ProScreen(activity: ProActivity, initial: ProSettings, incoming: Lis
         OverwriteReview(pendingOverwrite, settings, t) {
             pendingOverwrite = emptyList()
             picker = false
-            refresh++
         }
         return
     }
@@ -203,6 +192,8 @@ private fun ProScreen(activity: ProActivity, initial: ProSettings, incoming: Lis
                 }
                 TextButton(onClick = { activity.finish() }) { Text(t("Close", "关闭")) }
             }
+            historyPage == HistoryPage.RECOVERY -> RecoveryHistory(t) { historyPage = null }
+            historyPage == HistoryPage.OPTIMIZATION -> OptimizationHistory(t) { historyPage = null }
             picker -> MediaPicker(
                 settings, albumsOnly, busy, t,
                 onBack = { picker = false },
@@ -216,7 +207,7 @@ private fun ProScreen(activity: ProActivity, initial: ProSettings, incoming: Lis
             else -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 ProBar("Refra Pro", t, onBack = { activity.finish() })
                 Column(
-                    Modifier.widthIn(max = 632.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                    Modifier.widthIn(max = 632.dp).fillMaxWidth().verticalScroll(settingsScroll)
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     ProGroup(t("General", "常规")) {
@@ -269,27 +260,16 @@ private fun ProScreen(activity: ProActivity, initial: ProSettings, incoming: Lis
                                 }
                             }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(t("Optimization history", "优化历史"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                            TextButton(onClick = { refresh++ }) { Text(t("Refresh", "刷新")) }
-                        }
-                        if (history.isEmpty()) Text(t("No results yet.", "暂无结果。"))
-                        history.forEach { entry ->
-                            val state = when (entry.status) {
-                                "COMPRESSED" -> t("Compressed", "已压缩")
-                                "NO_GAIN" -> t("No savings", "无收益")
-                                "ALREADY_SMALL" -> t("Already small", "本来就小")
-                                "CANCELLED" -> t("Cancelled", "已取消")
-                                "FAILED" -> t("Failed", "失败")
-                                else -> entry.status
-                            }
-                            ProPanel {
-                                Text(entry.displayName, style = MaterialTheme.typography.bodyMedium)
-                                Text("$state · ${entry.originalSize} → ${entry.outputSize ?: "—"} B", style = MaterialTheme.typography.bodySmall)
-                                entry.reason?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                            }
-                            Spacer(Modifier.height(2.dp))
-                        }
+                    }
+                    ProGroup(t("History & recovery", "历史与恢复")) {
+                        if (settings.enabled) FilledTonalButton(
+                            onClick = { historyPage = HistoryPage.OPTIMIZATION },
+                            enabled = !busy, modifier = Modifier.fillMaxWidth(),
+                        ) { Text(t("Optimization history", "优化历史")) }
+                        FilledTonalButton(
+                            onClick = { historyPage = HistoryPage.RECOVERY },
+                            enabled = !busy, modifier = Modifier.fillMaxWidth(),
+                        ) { Text(t("Recovery · 30 days", "原件恢复 · 30 天")) }
                     }
                     ProGroup(t("About", "关于")) {
                         ProPanel {
