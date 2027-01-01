@@ -4,6 +4,12 @@ Refra Pro compression engine
 The sources under src/main/java/app/photocompressor/ are vendored from
 imabhinavdev/photo-compressor, tag v1.0.7 (Apache License 2.0).
 
+Based on Photo Compressor by Abhinav Singh
+Copyright 2026 Abhinav Singh <abhinavas430@gmail.com>
+Commit eecbafba9377f4386b79ddbb66a6fe042d435687
+See src/main/assets/refra-pro/NOTICE for the unmodified attribution.
+StorageSpace.kt and OutOfSpace.kt are excerpts adapted for this library.
+
 Upstream: https://github.com/imabhinavdev/photo-compressor
 License:  https://www.apache.org/licenses/LICENSE-2.0
 
