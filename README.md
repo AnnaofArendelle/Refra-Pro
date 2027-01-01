@@ -1,84 +1,63 @@
-# Refra Pro
+<h1 align="center">Refra Pro</h1>
 
-Unofficial Android fork of [ReFra 6.0.2](https://github.com/IacobIonut01/ReFra/tree/6.0.2), with manual compression based on [Photo Compressor by Abhinav Singh](https://github.com/imabhinavdev/photo-compressor/tree/v1.0.7). Both projects use Apache-2.0.
+<p align="center">A local-first Android gallery with opt-in media compression and WebDAV upload controls.<br>以本地处理为主的 Android 相册：手动压缩图片和视频，按需限制 WebDAV 上传。</p>
 
-在设置中启用 Refra Pro。手动压缩默认保留原件；WebDAV 门禁需另外打开。**非官方版本，所有 Pro 功能默认关闭。**
-
-- [Actions: build an unsigned ARM64 Release APK](../../actions/workflows/refra-pro-release.yml) — not a published or installable release; signing is separate.
-- [Device & WebDAV checks](docs/refra-pro/device-smoke.md) · [Upstream changes](docs/upstream-changes.md) · [Sync guide](docs/refra-pro/sync.md) · [Licenses](docs/refra-pro/dependencies.md)
-
----
-
-## Original upstream README — the following download links and signatures refer to ReFra, not Refra Pro
-> An Android Gallery app built with Jetpack Compose.
-> 
-> The goal of this project is to create and bring the Gallery app everyone wants, with the features everyone needs. FOSS
-
-![Downloads](https://img.shields.io/github/downloads/IacobIonut01/Gallery/total?color=%23247EE0&label=Downloads)
-[![CI](https://github.com/IacobIonut01/Gallery/actions/workflows/nightly.yml/badge.svg?branch=main)](https://github.com/IacobIonut01/Gallery/actions/workflows/nightly.yml)
-![License](https://img.shields.io/github/license/IacobIonut01/Gallery?color=%23247EE0)
-[![Crowdin](https://badges.crowdin.net/gallery-compose/localized.svg)](https://crowdin.com/project/gallery-compose)
-![GitHub Repo stars](https://img.shields.io/github/stars/IacobIonut01/Gallery?color=%23247EE0)
-
-![](./screenshots/preview.png)
-[![Crowdin](./screenshots/items/support_banner.png)](https://crowdin.com/project/gallery-compose)
-[![Community](./screenshots/items/community_banner.png)](https://t.me/GalleryCompose)
-
-## Screenshots
 <p align="center">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="19%" alt="Timeline">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="19%" alt="Photo viewer">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="19%" alt="Smart search">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="19%" alt="ReFra editor">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/5.png" width="19%" alt="Library">
-</p>
-<p align="center">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/6.png" width="19%" alt="Places map">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/7.png" width="19%" alt="Backup and sync">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/8.png" width="19%" alt="360° viewer">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/9.png" width="19%" alt="Themes">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/10.png" width="19%" alt="Private by design">
+  <a href="https://github.com/AnnaofArendelle/Refra-Pro/actions/workflows/refra-pro-release.yml"><img src="https://github.com/AnnaofArendelle/Refra-Pro/actions/workflows/refra-pro-release.yml/badge.svg?branch=refra-pro" alt="Android build"></a>
+  <a href="https://github.com/AnnaofArendelle/Refra-Pro/releases"><img src="https://img.shields.io/badge/GitHub-Releases-24292f?logo=github" alt="Releases"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="Apache 2.0"></a>
 </p>
 
-## Download
-[<img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png"
-    alt="Get it on F-Droid"
-    height="80">](https://f-droid.org/packages/com.dot.gallery)
-[<img 
-    alt='Get it on Google Play'
-    src='https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png'
-    height="80" />](https://play.google.com/store/apps/details?id=com.dot.gallery.gplay&pcampaignid=pcampaignidMKT-Other-global-all-co-prtnr-py-PartBadge-Mar2515-1)
-[<img 
-    alt='Get it on GitHub'
-    src='./screenshots/items/get-it-on-github.png'
-    height="80" />](https://github.com/IacobIonut01/Gallery/releases/latest)
-[<img
-    alt='Get it on Obtainium'
-    src='./screenshots/items/get-it-on-obtainium.png'
-    height="80" />](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/IacobIonut01/ReFra)
+<p align="center"><a href="#get-started">Get started</a> · <a href="#中文快速开始">中文快速开始</a> · <a href="#build-and-contribute">Build &amp; contribute</a> · <a href="#credits">Credits</a></p>
 
-## Support
-- Translate the project using the link from above
-- Donations:
-    - Use the links on the right side of the repo (Sponsor me)
-    - More options available in-app (Settings -> Donate)
-## Frequent Questions
-- Why 'ReFra'?
-    - Refra is a short form of 'refraction', which is the bending of light when it passes through different mediums. This app aims to refract our perception of media files, making them more accessible and easier to manage.
-- What is the `offline` variant?
-    - The `offline` variant is a version of the app with all online features removed — maps, cloud provider support (Immich, ownCloud, etc.), and any functionality that requires an internet connection, even on a local network. This is useful for users who want a fully self-contained gallery with no network permissions.
-- Why Google Play version is 'Paid'?
-    - It's just another way to support the project while getting back automatic updates via Google Play
-- Why Android 11 is the minimum version required?
-    - Some Media features and APIs require Android 11 as a minimum version [Trash feature, most APIs used in the app]
-- Will you support lower android versions?
-    - While this is not a priority right now, I do have in mind to include support for lower Android versions at a cost of reduced features. If anyone volntueers to do so before me can request a pull request.
-- Can I verify the downloaded APK file?
-    - Checksums of APKs are provided in the release notes. The signing certificate fingerprint is listed below:
-      - SHA-256: `78:46:05:DD:50:75:BE:05:82:78:A5:42:5C:BD:E5:21:31:62:CB:B4:59:1B:44:28:F4:4E:75:E0:8C:C6:43:8A`
-      - SHA-1: `AD:93:69:27:F2:3B:33:99:FC:C0:B2:8A:25:44:C8:1C:AA:42:B0:9A`
-      - MD5: `73:FC:3C:60:14:D3:69:6D:1B:DA:34:F1:BF:5A:33:3C`
-- Will you add [X] feature?
-    - Please open a new feature request under 'Issues' tab and if the feature will be considered useful and possible can be added.
-- Can you remove permission [X]?
-    - Several permissions (e.g. Internet connectivity, location) are for showing a map preview of your current photo location data. If you do not need this feature, you can download an `offline` release from the [Releases page](https://github.com/IacobIonut01/ReFra/releases).
+> **Independent, unofficial fork.** Refra Pro is based on [ReFra 6.0.2](https://github.com/IacobIonut01/ReFra/tree/6.0.2). It uses its own package ID (`app.refrapro`) and signing identity, and can be installed alongside ReFra. It is not distributed by the ReFra maintainers.
+
+## What’s different?
+
+| Feature | Refra Pro |
+|---|---|
+| **Manual compression** | Select albums or individual media, or use Android’s share sheet. Images and videos are processed on-device. |
+| **Keep originals by default** | Compressed copies go to `Pictures/Refra Pro/` or `Movies/Refra Pro/`. Tune quality, image format and EXIF handling, and review results in optimization history. |
+| **WebDAV upload controls** | With the gate on, only media under the configured size threshold or matching a verified compression record may upload to WebDAV, Nextcloud or ownCloud. See skipped items by account. |
+| **Eligibility badges and language** | Optionally mark eligible items in the timeline. Choose English or Simplified Chinese in the app. |
+
+All Pro features are **off by default**. The gate does not alter downloads, retroactively remove remote files, or change ReFra’s byte-verified FreeUpSpace criteria. If you turn the gate off, uploads return to upstream behavior and can include originals.
+
+## Get started
+
+- **Install:** use a signed APK from [GitHub Releases](https://github.com/AnnaofArendelle/Refra-Pro/releases) when one is available. The standard build targets ARM64 devices on Android 10 or newer. Actions artifacts marked `unsigned` are for developers and cannot be installed as downloaded. The debug package is separate (`app.refrapro.debug`).
+- **Compress:** open **Settings → Refra Pro**, enable Pro, choose a language and enable manual compression. Select a few test files. Confirm the output album and verify your originals are unchanged.
+- **Try WebDAV:** enable the upload gate before enabling backup on a test account. Compare a larger uncompressed file, a small file and a verified compressed copy. Use the [device and two-account WebDAV checklist](docs/refra-pro/device-smoke.md) before connecting production backups.
+
+## 中文快速开始
+
+1. 从 [GitHub Releases](https://github.com/AnnaofArendelle/Refra-Pro/releases) 获取已签名的 APK（如已有发布）。Actions 中标为 `unsigned` 的 APK 未签名，不能直接安装。
+2. 打开 **设置 → Refra Pro**，选简体中文，再按需启用手动压缩、时间线徽标和 WebDAV 门禁。默认保留原件，产物保存到独立相册。
+3. 首次使用 WebDAV 请先连接测试账户。默认免压缩阈值：图片 **2 MiB**、视频 **20 MiB**，可分别调整。关闭门禁或总开关会恢复上游的上传行为。
+4. 按照[真机验收指南](docs/refra-pro/device-smoke.md)核对原件、拍摄时间、方向、EXIF、失败原因和多账户行为。
+
+## Build and contribute
+
+Requirements: x86-64 Linux, JDK 21, Android SDK 37.2, NDK `29.0.14206865` and CMake `3.31.6`. Use the Gradle wrapper and accept the required SDK licenses. Do not commit signing keys, local configuration or sample media containing personal data.
+
+```sh
+./gradlew :pro:engine:testDebugUnitTest :pro:app:testDebugUnitTest
+python3 -B -m unittest discover -s scripts/refra-pro/tests -v
+./gradlew :app:androidApp:assembleArm64-v8aNoMLDebug
+```
+
+| Documentation | What it covers |
+|---|---|
+| [Upstream changes](docs/upstream-changes.md) | Fork modules, integration hooks and exact diffs |
+| [Upstream sync](docs/refra-pro/sync.md) | Stable tags, validation, conflicts and how to resume |
+| [Signing and releases](docs/refra-pro/release.md) | Maintainer setup, signing, release gates and rollback |
+| [Dependencies and licenses](docs/refra-pro/dependencies.md) | Pinned sources and third-party attribution |
+
+Use [Issues](https://github.com/AnnaofArendelle/Refra-Pro/issues) for fork-specific bugs. Include the Refra Pro version, Android version, device model, reproduction steps and sanitized logs. Never attach WebDAV credentials, signing material or private media. Keep pull requests scoped; for changes to media writes or uploads, include regression tests and failure cases.
+
+## Credits
+
+- [ReFra](https://github.com/IacobIonut01/ReFra) by IacobIonut01 and contributors — the gallery, editor, backup and sync foundation.
+- Based on [Photo Compressor](https://github.com/imabhinavdev/photo-compressor) by Abhinav Singh — the image and video compression engine.
+
+[Apache License 2.0](LICENSE) · [Photo Compressor license](licenses/photo-compressor-LICENSE.txt) · [Photo Compressor NOTICE](pro/engine/src/main/assets/refra-pro/NOTICE)
