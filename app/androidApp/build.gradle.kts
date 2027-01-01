@@ -447,6 +447,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":pro:app"))
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(project(":app:commonApp"))
     // Standalone photo editor host (GalleryEditorActivity).

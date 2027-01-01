@@ -124,6 +124,7 @@ import com.dot.gallery.core.presentation.util.runNetworkCallbackSetup
 import com.dot.gallery.core.util.ext.MediaStoreForegroundRefresh
 import android.content.Context
 import com.dot.gallery.injection.ComponentOwner
+import dev.refrapro.app.ProRuntime
 import com.dot.gallery.injection.create
 import com.dot.gallery.app.BuildConfig as AppBuildConfig
 
@@ -283,6 +284,11 @@ class GalleryApp : Application(), SingletonSketch.Factory, ComponentOwner {
             AppLog.init(this@GalleryApp)
             CrashCapture.install()
         }
+        // REFRA_PRO_HOOK_BEGIN H8
+        runCatching { ProRuntime.init(this@GalleryApp) }.onFailure {
+            Log.w("RefraPro", "Could not initialize Refra Pro runtime", it)
+        }
+        // REFRA_PRO_HOOK_END H8
         // Read on first use; keeps grid and viewer caches re-keyed for files rotated in place.
         MediaContentRevisions.install(MediaContentRevisionFile(File(noBackupFilesDir, "media_content_revisions")))
         // Offline builds strip ACCESS_NETWORK_STATE: purge persisted network-constrained
@@ -298,6 +304,8 @@ class GalleryApp : Application(), SingletonSketch.Factory, ComponentOwner {
             // library-internal rescheduling during init is removed.
             NetworkConstraintGuard.rearm()
             WorkComponentHolder.install(component)
+            // Recovery must follow scheduler initialization (H8).
+            ProRuntime.schedulerReady()
             // Editor exports run as workers with a live notification —
             // the bridge is both the sessions' dispatch hook and the
             // worker-side executor.

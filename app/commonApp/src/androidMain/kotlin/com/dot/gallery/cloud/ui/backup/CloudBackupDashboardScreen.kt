@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dot.gallery.cloud.ui.sync.SyncStatusViewModel
+import dev.refrapro.api.ProAndroidGate
 import com.dot.gallery.injection.injectViewModel
 
 
@@ -33,6 +34,7 @@ fun CloudBackupDashboardScreen(
 
     val uploadDetailsViewModel = injectViewModel<UploadDetailsViewModel> {uploadDetailsViewModel}
     val uploadState by uploadDetailsViewModel.uiState.collectAsStateWithLifecycle()
+    val proDenials by ProAndroidGate.denials.collectAsStateWithLifecycle()
 
     CloudBackupDashboardContent(
         state = state,
@@ -52,5 +54,6 @@ fun CloudBackupDashboardScreen(
         onNavigateToDestinations = onNavigateToDestinations,
         onNavigateToOffline = onNavigateToOffline,
         onNavigateToFreeUpSpace = onNavigateToFreeUpSpace,
+        proDenials = proDenials,
     )
 }

@@ -62,6 +62,7 @@ import com.dot.gallery.cloud.ui.components.CloudNote
 import com.dot.gallery.cloud.ui.components.CloudPage
 import com.dot.gallery.cloud.ui.components.CloudProgressBar
 import com.dot.gallery.cloud.ui.components.CloudSectionLabel
+import dev.refrapro.api.ProUploadDenial
 import com.dot.gallery.cloud.ui.components.CloudStat
 import com.dot.gallery.cloud.ui.components.CloudSummaryCard
 import com.dot.gallery.cloud.ui.components.CloudTones
@@ -151,6 +152,9 @@ fun CloudBackupDashboardContent(
     onNavigateToDestinations: () -> Unit = {},
     onNavigateToOffline: () -> Unit = {},
     onNavigateToFreeUpSpace: () -> Unit = {},
+    // REFRA_PRO_HOOK_BEGIN H7
+    proDenials: List<ProUploadDenial> = emptyList(),
+    // REFRA_PRO_HOOK_END H7
 ) {
     val isEmpty = state.accounts.isEmpty() && !state.isScanning
     CloudPage(
@@ -184,6 +188,29 @@ fun CloudBackupDashboardContent(
                 modifier = Modifier.padding(bottom = 16.dp)
             )
         }
+        // H7: display only records for current accounts.
+        state.accounts.forEach { account ->
+            val blocked = proDenials.filter { it.configId == account.configId }
+            if (blocked.isNotEmpty()) item(key = "pro_denials_${account.configId}") {
+                val chinese = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "zh"
+                var expanded by remember { androidx.compose.runtime.mutableStateOf(false) }
+                Column(modifier = Modifier.cloudContentWidth().padding(bottom = 8.dp)) {
+                    val count = if (chinese) "最近拦截 ${blocked.size} 项" else "${blocked.size} recent blocks"
+                    androidx.compose.material3.TextButton(onClick = { expanded = !expanded }) {
+                        Text("Refra Pro · ${account.accountLabel} · $count ${if (expanded) "−" else "+"}")
+                    }
+                    blocked.take(if (expanded) blocked.size else 1).forEach { denial ->
+                        Text(
+                            text = denial.label(chinese),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+        }
+
         state.error?.let { error ->
             item(key = "error") {
                 Text(

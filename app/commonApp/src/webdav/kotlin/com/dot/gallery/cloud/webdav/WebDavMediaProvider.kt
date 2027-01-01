@@ -10,6 +10,9 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.LruCache
+import dev.refrapro.api.ProAndroidGate
+import dev.refrapro.api.ProUploadRequest
+import dev.refrapro.api.ProUploadBlocked
 import androidx.core.net.toUri
 import com.dot.gallery.cloud.core.CloudAlbum
 import com.dot.gallery.cloud.core.CloudAuthToken
@@ -668,22 +671,31 @@ open class WebDavMediaProvider(
     override fun deterministicRemoteId(localMedia: Media, targetPath: String?): String =
         (targetPath?.trimEnd('/') ?: dialect.defaultUploadFolder) + "/${localMedia.label}"
 
+    // REFRA_PRO_HOOK_BEGIN H6
+    private fun uploadRequest(media: Media, configId: Long) =
+        ProUploadRequest(media.id, media.getUri().toString(), configId)
+
+    private suspend fun openLocalUpload(request: ProUploadRequest, file: File) =
+        ProAndroidGate.stage(context, request, file)
+
+    // REFRA_PRO_HOOK_END H6
+
     override suspend fun uploadAsset(localMedia: Media, targetPath: String?): Result<CloudMediaEntity> =
         withContext(Dispatchers.IO) {
             try {
                 val client = webDavClient ?: throw IllegalStateException("Not configured")
                 val configId = currentConfig?.id ?: 0L
-                val inputStream = context.contentResolver.openInputStream(localMedia.getUri())
-                    ?: return@withContext Result.failure(Exception("Cannot open media file"))
+                val request = uploadRequest(localMedia, configId)
                 val fileName = localMedia.label
                 val remotePath = deterministicRemoteId(localMedia, targetPath)
                 val mimeType = localMedia.mimeType
-                val tempFile = File(context.cacheDir, "wd_upload_${System.currentTimeMillis()}_$fileName")
+                val tempFile = File.createTempFile("wd_upload_", ".bin", context.cacheDir)
                 try {
-                    inputStream.use { i -> tempFile.outputStream().use { o -> i.copyTo(o) } }
+                    openLocalUpload(request, tempFile)
                     // Servers reject a PUT into a missing collection (often 403/409), so
                     // create the target folder chain before uploading.
                     client.ensureParentCollections(remotePath)
+                    val verifiedSha1 = ProAndroidGate.beforePut(request, tempFile)
                     client.upload(remotePath, tempFile, mimeType)
                     val entity = CloudMediaEntity(
                         remoteId = remotePath,
@@ -696,6 +708,7 @@ open class WebDavMediaProvider(
                         timestamp = System.currentTimeMillis(),
                         size = tempFile.length(),
                         syncState = SyncState.SYNCED,
+                        contentHash = verifiedSha1,
                         localCopyPath = localMedia.getUri().toString()
                     ).withLocalOriginalDates(localMedia)
                     cloudMediaDao.insert(entity)
@@ -718,6 +731,11 @@ open class WebDavMediaProvider(
         copyMutex.withLock {
             try {
                 val client = webDavClient ?: throw IllegalStateException("Not configured")
+                // H6: the copy shortcut must also respect local eligibility.
+                val request = uploadRequest(media, currentConfig?.id ?: 0L)
+                if (!ProAndroidGate.check(providerType.name, request, "copy", checksum)) {
+                    throw ProUploadBlocked("Refra Pro: copy blocked")
+                }
                 val initialPath = remoteAlbumFilePath(remoteAlbumId, media.label)
                 if (remoteFileExists(client, initialPath) && checksum != null &&
                     client.sha1(initialPath).equals(checksum, ignoreCase = true)
@@ -769,12 +787,12 @@ open class WebDavMediaProvider(
         checksum: String?
     ): Result<CloudMediaEntity> = try {
         val configId = currentConfig?.id ?: throw IllegalStateException("Not configured")
-        val input = context.contentResolver.openInputStream(media.getUri())
-            ?: return Result.failure(Exception("Cannot open media file"))
-        val tempFile = File(context.cacheDir, "wd_copy_${System.currentTimeMillis()}_${media.label}")
+        val request = uploadRequest(media, configId)
+        val tempFile = File.createTempFile("wd_copy_", ".bin", context.cacheDir)
         try {
-            input.use { source -> tempFile.outputStream().use { source.copyTo(it) } }
+            openLocalUpload(request, tempFile)
             client.ensureParentCollections(remotePath)
+            ProAndroidGate.beforePut(request, tempFile, checksum)
             try {
                 client.upload(remotePath, tempFile, media.mimeType, overwrite = false)
             } catch (e: Exception) {

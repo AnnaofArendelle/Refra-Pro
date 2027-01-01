@@ -48,6 +48,9 @@ import com.dot.gallery.data.entity.CloudBackupRevisionEntity
 import com.dot.gallery.data.entity.CloudMediaEntity
 import com.dot.gallery.data.entity.CloudServerConfigEntity
 import com.dot.gallery.domain.model.Media
+import dev.refrapro.api.ProAndroidGate
+import dev.refrapro.api.ProUploadRequest
+import dev.refrapro.api.ProUploadBlocked
 import com.dot.gallery.data.repository.MediaRepository
 import com.dot.gallery.domain.util.getUri
 import kotlinx.coroutines.CancellationException
@@ -244,8 +247,20 @@ class CloudUploadWorker @Inject constructor(
                             remoteRevisions = cachedRemoteRevisions
                         )
                     }
-                    val notPresent = candidates
+                    // Refra Pro: a WebDAV upload may not enter the queue unless the
+                    // current content is small enough or carries a verified compressed
+                    // artifact. This runs before the remote "already present" shortcut so
+                    // that shortcut can never mark an unoptimized local file as backed up.
+                    // REFRA_PRO_HOOK_BEGIN H5
+                    val gatedCandidates = candidates.filter { media ->
+                        ProAndroidGate.check(
+                            syncProvider.providerType.name,
+                            ProUploadRequest(media.id, media.getUri().toString(), config.id), "queue"
+                        )
+                    }
+                    val notPresent = gatedCandidates
                     if (notPresent.isEmpty()) continue
+                    // REFRA_PRO_HOOK_END H5
 
                     fun queue(media: Media, checksum: String?) {
                         tasks.add(
@@ -726,6 +741,9 @@ class CloudUploadWorker @Inject constructor(
         hashCache: ConcurrentHashMap<String, String>
     ): UploadOutcome {
         return try {
+            // H5: recheck queued work before any remote existence shortcut.
+            val request = ProUploadRequest(task.media.id, task.media.getUri().toString(), task.configId)
+            if (!ProAndroidGate.check(task.provider.providerType.name, request, "execute")) return UploadOutcome()
             var checksum = task.checksum
             if (task.provider.remoteExists(task.media, task.targetPath)) {
                 checksum = checksum ?: cachedSha1(task.media, hashCache)
@@ -733,6 +751,8 @@ class CloudUploadWorker @Inject constructor(
                 val verified = task.provider.verifyRemoteContent(task.media, task.targetPath, checksum)
                     .getOrElse { return UploadOutcome(kotlin.Result.failure(it)) }
                 if (verified) {
+                    // H5: distant verification cannot authorize a newer revision.
+                    if (!ProAndroidGate.check(task.provider.providerType.name, request, "verify", checksum)) return UploadOutcome()
                     cacheVerifiedBackupRevision(
                         cloudMediaDao,
                         task.configId,
@@ -769,6 +789,8 @@ class CloudUploadWorker @Inject constructor(
             val result = checksum?.let {
                 task.provider.uploadAsset(task.media, task.targetPath, it)
             } ?: task.provider.uploadAsset(task.media, task.targetPath)
+            // H5: policy blocks are not transient upload failures.
+            if (result.exceptionOrNull() is ProUploadBlocked) return UploadOutcome()
             UploadOutcome(result = result.map { it.withUploadedChecksum(revisionChecksum) })
         } catch (e: CancellationException) {
             throw e

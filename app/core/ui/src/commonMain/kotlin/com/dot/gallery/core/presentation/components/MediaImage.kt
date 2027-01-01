@@ -96,6 +96,7 @@ import com.dot.gallery.domain.model.definedTimestamp
 import com.dot.gallery.data.entity.isRelevant
 import com.dot.gallery.core.presentation.components.CheckBox
 import com.dot.gallery.core.presentation.components.LocalMediaImageRenderer
+import dev.refrapro.api.ProBridge
 
 
 @Composable
@@ -137,6 +138,10 @@ fun <T : Media> MediaImage(
     }
     val pendingRotation = rotationEntry?.pending
     val contentRevision by rememberedDerivedState(media.id) { MediaContentRevisions.revisionOf(media.id) }
+    // REFRA_PRO_HOOK_BEGIN H4
+    val showProUploadable = !selectionState && !media.isCloud && !media.isEncrypted &&
+        media.id in ProBridge.LocalUploadable.current
+    // REFRA_PRO_HOOK_END H4
 
     val selectedSize: Dp
     val scale: Float
@@ -333,14 +338,14 @@ fun <T : Media> MediaImage(
             if (resolutionBadges) resolutionBadgeLabel(metadata, media.isVideo, resolutionMinMp) else null
         }
         val hasStatus = showStatusIcons || resolutionLabel != null
-        val badges = remember(favIconPosition, media.isFavorite, media.isVideo, stackCount, hasStatus, resolutionLabel, selectionState) {
+        val badges = remember(favIconPosition, media.isFavorite, media.isVideo, stackCount, hasStatus, resolutionLabel, selectionState, showProUploadable) {
             resolveCellBadgeLayout(
                 favoritePosition = favIconPosition,
                 isFavorite = media.isFavorite,
                 hasVideo = media.isVideo,
                 hasStack = stackCount > 1,
                 hasStatus = hasStatus,
-                selectionActive = selectionState,
+                selectionActive = selectionState || showProUploadable,
             )
         }
         val statusCorner = badges.status ?: CellCorner.BottomStart
@@ -496,6 +501,20 @@ fun <T : Media> MediaImage(
                     ResolutionBadgePill(resolutionLabel, scale)
                 }
             }
+        }
+
+        if (showProUploadable) {
+            // Refra Pro: shown only for media whose current content is verified as
+            // uploadable. The selection corner yields to the system check.
+            Icon(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+                    .size(16.dp),
+                imageVector = Icons.Outlined.CloudDone,
+                tint = Color(0xFF9CCC65),
+                contentDescription = if (ProBridge.LocalLanguage.current == "zh-CN") "可上传" else "Uploadable",
+            )
         }
 
         if (selectionState) {
