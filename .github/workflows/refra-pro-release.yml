@@ -53,18 +53,7 @@ jobs:
             :pro:engine:testDebugUnitTest :pro:app:testDebugUnitTest \
             :app:commonApp:testAndroidHostTest --tests '*FreeUpSpace*' \
             :app:androidApp:assembleArm64-v8aNoMLRelease
-          python3 -B -c 'import sys; from pathlib import Path; sys.path.insert(0,"scripts/refra-pro"); import validate; validate.require_test_results(Path.cwd())'
-      - name: Check overwrite transaction test evidence
-        if: inputs.require_overwrite_tests
-        run: |
-          python3 - <<'PY'
-          import pathlib, xml.etree.ElementTree as ET
-          reports = pathlib.Path('pro/app/build/test-results/testDebugUnitTest').glob('TEST-*.xml')
-          cases = [c for report in reports for c in ET.parse(report).iter('testcase')
-                   if c.get('classname', '').endswith('.OverwriteTransactionTest')]
-          if not cases or any(c.find(t) is not None for c in cases for t in ('skipped', 'failure', 'error')):
-              raise SystemExit('Overwrite transaction tests did not all run successfully')
-          PY
+          python3 -B -c 'import sys; from pathlib import Path; sys.path.insert(0,"scripts/refra-pro"); import validate; validate.require_test_results(Path.cwd(), release=sys.argv[1] == "true")' '${{ inputs.require_overwrite_tests }}'
       - name: Check package and compute checksum
         run: |
           set -euo pipefail

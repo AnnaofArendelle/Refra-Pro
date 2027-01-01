@@ -23,6 +23,26 @@ TEST_CLASSES = ('AreaResizeTest', 'VideoPlannerTest', 'UploadEligibilityTest', '
                 'FreeUpSpaceKeptByAgeTest', 'FreeUpSpacePathCandidatesTest', 'FreeUpSpaceScanOutcomeTest')
 
 
+# Explicit release contract: one successful testcase cannot stand in for the recovery matrix.
+OVERWRITE_CASES = frozenset((
+    'deathBeforeWritingPreservesOriginalAndDoesNotResumeUnconfirmedWork',
+    'missingConsentOrChangedConfirmationCannotReachTruncate',
+    'sourceChangedJustBeforeOpeningIsNotReplaced',
+    'diskFullAtEveryOutputPrefixRollsBackImmediately',
+    'deathAfterTruncateOrShortWriteRecoversOnNextStart',
+    'crashAtVerifyOrCommitNeverDoubleWrites',
+    'completeWriteBeforeCrashMustBeVerifiedAgain',
+    'badPostwriteMetadataRollsBack',
+    'revokedWriteGrantNeverExpiresSoleBackupAndReauthorizationRecovers',
+    'crashDuringRollbackRestoresFromUntouchedQuarantine',
+    'foreignContentAfterCrashIsNeverOverwrittenAndCanExport',
+    'manualUndoOfChangedOrInaccessibleOutputRefusesAndRetainsBackup',
+    'manualRestorationResumesAfterDeath',
+    'thirtyDayCleanupRequiresProvenLiveResult',
+    'corruptJournalNeverAuthorizesRestoreOrGarbageCollection',
+    'damagedQuarantineNeverOverwritesAGoodResult',
+))
+
 def source(root, name):
     path = root / name
     require(path.resolve() == path, 'Symbolic link in checked source path')
@@ -141,6 +161,7 @@ def require_test_results(candidate, release=False):
     if release:
         required.add('OverwriteTransactionTest')
     seen = set()
+    overwrite_seen = set()
     for module in ('pro/engine', 'pro/app', 'app/commonApp'):
         for report in (candidate / module / 'build/test-results').glob('*/TEST-*.xml'):
             for case in ET.parse(report).iter('testcase'):
@@ -150,9 +171,14 @@ def require_test_results(candidate, release=False):
                         require(module == 'pro/app' and report.parent.name == 'testDebugUnitTest' and
                                 case.get('classname') == 'dev.refrapro.app.OverwriteTransactionTest',
                                 'Unexpected overwrite test provenance')
+                        method = (case.get('name') or '').removesuffix('()')
+                        require(method and method not in overwrite_seen, 'Duplicate or unnamed overwrite test')
+                        overwrite_seen.add(method)
                     require(not any(case.find(t) is not None for t in ('skipped', 'failure', 'error')), 'Skipped/failed: ' + name)
                     seen.add(name)
     require(seen == required, 'Missing mandatory test results: ' + ', '.join(sorted(required - seen)))
+    if release:
+        require(OVERWRITE_CASES <= overwrite_seen, 'Missing overwrite fault cases: ' + ', '.join(sorted(OVERWRITE_CASES - overwrite_seen)))
 
 
 def build(candidate, shard, release=False):

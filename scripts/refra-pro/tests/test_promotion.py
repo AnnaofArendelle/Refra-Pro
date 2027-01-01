@@ -124,9 +124,18 @@ class Safety(unittest.TestCase):
             xml.write_text('<testsuite>' + tests + '</testsuite>')
             with self.assertRaisesRegex(ValueError, 'OverwriteTransactionTest'):
                 validate.require_test_results(root, release=True)
-            xml.write_text('<testsuite>' + tests + '<testcase classname="dev.refrapro.app.OverwriteTransactionTest"/></testsuite>')
+            cases = sorted(validate.OVERWRITE_CASES)
+            def report_for(methods, skipped=False):
+                return '<testsuite>' + tests + ''.join(
+                    f'<testcase classname="dev.refrapro.app.OverwriteTransactionTest" name="{method}">'
+                    + ('<skipped/>' if skipped else '') + '</testcase>' for method in methods
+                ) + '</testsuite>'
+            xml.write_text(report_for(cases[:1]))
+            with self.assertRaisesRegex(ValueError, 'Missing overwrite fault cases'):
+                validate.require_test_results(root, release=True)
+            xml.write_text(report_for(cases))
             validate.require_test_results(root, release=True)
-            xml.write_text(xml.read_text().replace('TransactionTest"/>', 'TransactionTest"><skipped/></testcase>'))
+            xml.write_text(report_for(cases, skipped=True))
             with self.assertRaisesRegex(ValueError, 'Skipped'):
                 validate.require_test_results(root, release=True)
 
