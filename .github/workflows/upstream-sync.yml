@@ -1,0 +1,190 @@
+name: 同步上游
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 仅读取并预览，不创建分支、PR 或 issue
+        type: boolean
+        default: false
+      upstream_tag:
+        description: 可选，继续指定的稳定 release；留空检查最新版本
+        type: string
+        default: ''
+  schedule:
+    - cron: '23 4 * * 1'
+
+permissions: {}
+concurrency:
+  group: refra-pro-upstream-sync
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  plan:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'workflow_dispatch' || vars.UPSTREAM_SYNC_SCHEDULE == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      status: ${{ steps.plan.outputs.status }}
+      tag: ${{ steps.plan.outputs.tag }}
+      commit: ${{ steps.plan.outputs.commit }}
+      branch: ${{ steps.plan.outputs.branch }}
+      diagnostics: ${{ steps.plan.outputs.diagnostics }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.upstream_tag }}
+        run: python3 scripts/refra-pro/upstream_sync.py plan --tag "$REQUESTED" --dry-run
+
+  sync:
+    needs: plan
+    if: needs.plan.outputs.status == 'SYNC_NEEDED' && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    outputs:
+      status: ${{ steps.sync.outputs.status }}
+      tip: ${{ steps.sync.outputs.tip }}
+      diagnostics: ${{ steps.sync.outputs.diagnostics }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      # Only Git plumbing runs here. Neither candidate worktree nor candidate scripts are loaded.
+      - id: sync
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: python3 scripts/refra-pro/upstream_sync.py merge --tag "$TAG" --commit "$COMMIT" --push
+
+  static:
+    needs: [plan, sync]
+    if: needs.sync.outputs.status == 'MERGED' || needs.sync.outputs.status == 'RESUME'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.audit.outputs.matrix }}
+      diagnostics: ${{ steps.audit.outputs.diagnostics }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.sync.outputs.tip }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - id: audit
+        env:
+          TIP: ${{ needs.sync.outputs.tip }}
+          UPSTREAM: ${{ needs.plan.outputs.commit }}
+        run: python3 trusted/scripts/refra-pro/validate.py --candidate candidate --base "$GITHUB_SHA" --tip "$TIP" --upstream "$UPSTREAM" --stage static
+
+  verify:
+    needs: [plan, sync, static]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.static.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.sync.outputs.tip }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3; never save candidate cache
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: refra-trusted-${{ runner.os }}-${{ hashFiles('trusted/gradle/libs.versions.toml', 'trusted/gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Validate unsigned Android shard
+        env:
+          TIP: ${{ needs.sync.outputs.tip }}
+          UPSTREAM: ${{ needs.plan.outputs.commit }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          python3 trusted/scripts/refra-pro/validate.py --candidate candidate --base "$GITHUB_SHA" --tip "$TIP" --upstream "$UPSTREAM" --stage "$SHARD"
+
+  conflict-report:
+    needs: [plan, sync]
+    if: always() && !cancelled() && !inputs.dry_run && needs.sync.outputs.status == 'CONFLICT'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Update tag issue and open draft PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SYNC_TAG: ${{ needs.plan.outputs.tag }}
+          SYNC_COMMIT: ${{ needs.plan.outputs.commit }}
+          SYNC_BRANCH: ${{ needs.plan.outputs.branch }}
+          SYNC_REPORT: ${{ needs.sync.outputs.diagnostics }}
+        run: python3 scripts/refra-pro/report.py conflict
+
+  failure-report:
+    needs: [plan, sync, static, verify]
+    if: always() && !cancelled() && !inputs.dry_run && needs.plan.result != 'skipped' && needs.sync.outputs.status != 'CONFLICT' && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Update tag issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_TAG: ${{ needs.plan.outputs.tag }}
+          SYNC_COMMIT: ${{ needs.plan.outputs.commit }}
+          SYNC_BRANCH: ${{ needs.plan.outputs.branch }}
+          PLAN_REPORT: ${{ needs.plan.outputs.diagnostics }}
+          SYNC_REPORT: ${{ needs.sync.outputs.diagnostics }}
+          CHECK_REPORT: ${{ needs.static.outputs.diagnostics }}
+          STAGES: >-
+            {"plan":"${{ needs.plan.result }}","sync":"${{ needs.sync.result }}","static":"${{ needs.static.result }}","verify":"${{ needs.verify.result }}"}
+        run: python3 scripts/refra-pro/report.py failure
