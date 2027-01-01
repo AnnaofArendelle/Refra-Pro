@@ -22,6 +22,12 @@ jobs:
       - name: Verify source hooks and sync tests
         run: |
           python3 -B -m unittest discover -s scripts/refra-pro/tests -v
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: refra-trusted-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
       - name: Prepare Android toolchain
         run: |
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
