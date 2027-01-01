@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from common import (ROOT, REPO, MANIFEST, anchor_status, api, branch_name, emit, git,
-                    outputs, read_base, require, safe, sha, version)
+                    outputs, read_base, require, safe, sha, version, replace_blob)
 
 UPSTREAM = f'https://github.com/{REPO}.git'
 
@@ -38,7 +38,7 @@ def plan(base, requested=''):
             'tag': tag, 'commit': commit, 'branch': branch_name(tag, commit)}
 
 
-def proposal(repo, tag, commit, base):
+def proposal(repo, tag, commit, base, existing_tip=None):
     text = git(repo, 'show', f'{commit}:app/androidApp/build.gradle.kts')
     codes = re.findall(r'(?m)^\s*versionCode\s*=\s*([0-9]+)\s*$', text)
     require(len(codes) == 1, 'Cannot determine upstream versionCode')
@@ -46,8 +46,34 @@ def proposal(repo, tag, commit, base):
     require(base['refra_pro_version_code'] < code and code * 10 + 4 <= 2100000000,
             'versionCode would go backwards or overflow after ABI offset')
     name = tag.removeprefix('v') + '-pro.1'
-    require(not git(repo, 'tag', '--list', name), 'Pro tag already exists; inspect release state')
+    if git(repo, 'tag', '--list', name):
+        require(existing_tip and git(repo, 'rev-parse', 'refs/tags/' + name + '^{commit}') == existing_tip,
+                'Pro tag already exists; inspect release state')
     return {'pro_tag_proposal': name, 'version_code_proposal': code}
+
+
+def adapt_version(repo, base, head, commit, tree, paths, result):
+    """Resolve ONLY the mechanical version conflict, never another build-script edit."""
+    path = 'app/androidApp/build.gradle.kts'
+    before, after, trusted = (git(repo, 'show', f'{ref}:{path}', binary=True).decode()
+                              for ref in (base['commit'], commit, head))
+    if 'REFRA_PRO_HOOK_BEGIN H2' not in trusted:
+        return tree, paths
+    pattern = r'(?m)^( +versionCode = )[0-9]+$|^( +versionName = )"[0-9.]+"$'
+    old, old_count = re.subn(pattern, 'VERSION', before)
+    new, new_count = re.subn(pattern, 'VERSION', after)
+    if old != new or (old_count, new_count) != (2, 2):
+        return tree, paths  # retain conflict for a human
+    previous = (f'        versionCode = {base["refra_pro_version_code"]}\n'
+                f'        versionName = refraProVersionName ?: "{base["refra_pro_tag"]}"')
+    next_version = (f'        versionCode = {result["version_code_proposal"]}\n'
+                    f'        versionName = refraProVersionName ?: "{result["pro_tag_proposal"]}"')
+    require(trusted.count(previous) == 1, 'Reconcile H2 version with upstream-base')
+    # Do not erase chmod or symlink conflicts under a version-only change.
+    for rev in (head, base['commit'], commit):
+        require(git(repo, 'ls-tree', rev, '--', path).startswith('100644 blob '), 'H2 file mode changed')
+    updated = replace_blob(repo, tree, path, trusted.replace(previous, next_version).encode())
+    return updated, [p for p in paths if p != path]
 
 
 def conflicts(repo, base, tag, commit, branch, tree, files):
@@ -91,7 +117,7 @@ def prepare(repo, base, tag, commit, *, push=False, dry_run=False, upstream=UPST
     git(repo, 'fetch', '--no-tags', '--no-recurse-submodules', upstream, f'refs/tags/{tag}')
     require(git(repo, 'rev-parse', 'FETCH_HEAD^{commit}') == commit, 'Tag moved after discovery')
     require(git(repo, 'merge-base', base['commit'], commit) == base['commit'], 'Upstream ancestry changed')
-    result.update(proposal(repo, tag, commit, base))
+    result.update(proposal(repo, tag, commit, base, existing.get(ref)))
     if existing:
         tip = sha(existing[ref])
         if push:
@@ -105,6 +131,7 @@ def prepare(repo, base, tag, commit, *, push=False, dry_run=False, upstream=UPST
     raw = git(repo, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', head, commit, codes=(0, 1))
     tree, *paths = raw.rstrip('\0').split('\0')
     sha(tree)
+    tree, paths = adapt_version(repo, base, head, commit, tree, paths, result)
     message = f'Merge ReFra {tag} for validation'
     if paths:
         result.update(conflicts(repo, base, tag, commit, branch, tree, paths))

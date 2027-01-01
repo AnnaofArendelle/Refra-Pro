@@ -35,15 +35,45 @@ def branch_name(tag, commit):
     return f'upstream-sync/{tag.removeprefix("v")}-{sha(commit)[:12]}'
 
 
-def git(repo, *args, codes=(0,), binary=False):
+def git(repo, *args, codes=(0,), binary=False, index=None):
     # No shell, inherited git directory, client hooks, pager, external diff or replacement objects.
     env = {k: v for k, v in os.environ.items() if k not in {
         'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GH_TOKEN'}}
+    if index:
+        env['GIT_INDEX_FILE'] = index
     p = subprocess.run(['git', '--no-replace-objects', '-c', 'core.hooksPath=/dev/null',
                         '-c', 'core.fsmonitor=false', '-c', 'commit.gpgSign=false', *args],
                        cwd=repo, capture_output=True, env=env, timeout=900)
     require(p.returncode in codes, f'git {args[0]} failed ({p.returncode}); check history, permissions and refs')
     return p.stdout if binary else p.stdout.decode('utf-8').rstrip('\n')
+
+
+def replace_blob(repo, tree, path, data):
+    """Build a new Git tree without checking out its files or running clean/smudge filters."""
+    import tempfile
+    tree = sha(tree)
+    require(git(repo, 'ls-tree', tree, '--', path).startswith('100644 blob '), 'Expected a plain tracked file')
+    with tempfile.TemporaryDirectory() as tmp:
+        file = Path(tmp) / 'new-blob'
+        file.write_bytes(data)
+        blob = sha(git(repo, 'hash-object', '--no-filters', '-w', str(file)))
+        # A private index avoids a potentially dirty real working copy.
+        index = str(Path(tmp) / 'index')
+        git(repo, 'read-tree', tree, index=index)
+        git(repo, 'update-index', '--cacheinfo', '100644', blob, path, index=index)
+        return sha(git(repo, 'write-tree', index=index))
+
+
+def require_device_acceptance(repo, head, tip):
+    accepted = sha(os.environ.get('REFRA_OVERWRITE_ACCEPTED_SHA', ''))
+    require(git(repo, 'merge-base', accepted, sha(head)) == accepted, 'Device acceptance not in trusted history')
+    require(git(repo, 'merge-base', head, sha(tip)) == head, 'Candidate no longer extends trusted history')
+    paths = ['pro', *(h['file'] for h in MANIFEST['hooks'] if h['id'] not in {'H2', 'H10'})]
+    require(not git(repo, 'diff', '--no-ext-diff', '--name-only', accepted, tip, '--', *paths),
+            'Device-tested implementation changed; repeat device acceptance')
+    test = 'pro/app/src/test/java/dev/refrapro/app/OverwriteTransactionTest.kt'
+    require(git(repo, 'ls-tree', accepted, '--', test).startswith('100644 blob '),
+            'Device acceptance must cover the overwrite implementation and tests')
 
 
 def read_base(root):

@@ -1,6 +1,6 @@
 # Refra Pro · 上游修改清单
 
-基线 `IacobIonut01/ReFra` 6.0.2 (`06df2632d59f972abb777bf5f724f5de4b3ed2c9`)。本地分支 `refra-pro`；非官方 Android fork，不迁移上游 Kotlin 包或原数据库。品牌名 Refra Pro，applicationId `app.refrapro`（调试版 `.debug`），独立 provider authority。没有写入、覆盖或删除原件的优化入口。
+基线 `IacobIonut01/ReFra` 6.0.2 (`06df2632d59f972abb777bf5f724f5de4b3ed2c9`)。本地分支 `refra-pro`；非官方 Android fork，不迁移上游 Kotlin 包或原数据库。品牌名 Refra Pro，applicationId `app.refrapro`（调试版 `.debug`），独立 provider authority。保留模式不写原件；M4 涉及原件写入，必须单独验证，不能从本清单推断已验收。
 
 ## 如何取得精确 diff
 
@@ -30,7 +30,8 @@ git diff --exit-code 6.0.2 HEAD -- 'app/**/FreeUpSpace*.kt' 'app/**/CloudDownloa
 ## 新增文件与归属
 
 - `pro/api`：无上游业务依赖的 KMP 桥接和 Android 门禁协议。`pro/app`：`dev.refrapro.app` 下的设置、SQLite 与发布回执、批任务、资格判断、系统分享、徽标刷新。`pro/engine` 是第三方引擎快照，不合并其更新器或替换器。
-- `scripts/refra-pro`、`.github/workflows/upstream-sync.yml`、`upstream-base.json`：同一套可信脚本与仅验证的调度外壳。`refra_pro_tag` 为版本规划，不代表已打 tag 或发布。上游原有工作流未经修改，不要使用上游发布流程分发本分支。
-- [升级手册](refra-pro/sync.md) · [真机、WebDAV 冒烟和限制](refra-pro/device-smoke.md) · [依赖和许可证](refra-pro/dependencies.md)。
+- `scripts/refra-pro`、`.github/workflows/upstream-sync.yml`、`upstream-base.json`：统一升级与校验入口，默认只验证。`refra_pro_tag` 为版本规划，不代表已打 tag 或发布。手动构建使用 `refra-pro-release.yml`，手动验签/发布使用 `refra-pro-latest.yml`；不要使用原版 `stable.yml` 分发本分支。维护者须复核任务触发、权限和签名边界。
+- `pro/app` 内覆盖事务涉及日志格式、私有隔离副本、恢复和到期清理；升级前对所有未完成状态保存测试夹具。新版应能重读旧版回执，未知格式保留隔离字节并明确报错，恢复未完成前不能以卸载回滚。审核 H5/H6 在写入期间仍阻止把残片当成小文件、H8 是否在普通上传前接入待恢复项识别；重新检查旧系统逐项授权和批量系统授权引导。
+- [升级手册](refra-pro/sync.md) · [真机及 WebDAV](refra-pro/device-smoke.md) · [覆盖、授权和故障注入](refra-pro/overwrite-acceptance.md) · [签名、发布与回滚](refra-pro/release.md) · [依赖和许可证](refra-pro/dependencies.md)。
 
 手工 rebase 仅限独立的本地试验分支：确认历史完整、备份原分支，fetch 并校验目标 tag，再在试验分支执行 `git rebase --onto <目标提交> 6.0.2`，逐个核查 H1–H10 和所有新增上传点。冲突无法确认时 `git rebase --abort`。**不要在自动化 sync 分支上 rebase**，该分支依赖双父合并历史；按升级手册续跑。引擎单独更新：固定其新 tag，对比 engine、model 与 storage 裁剪范围，复查 NOTICE、依赖和全部引擎/产物测试。

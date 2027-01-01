@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import itertools
+import shutil
 import json
 import os
 import re
@@ -13,7 +14,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from common import (ROOT, MANIFEST, anchor_status, emit, git, outputs, read_base,
-                    require, safe, sha)
+                    require, safe, sha, require_device_acceptance)
 
 HOOKS = {h['id']: h['file'] for h in MANIFEST['hooks']}
 ABI = ('Arm64-v8a', 'Armeabi-v7a', 'X86_64', 'X86', 'Universal')
@@ -67,7 +68,7 @@ def changed(repo, base, tip):
 
 def review_changes(candidate, base, tip, upstream_files):
     paths = list(filter(bool, changed(candidate, base, tip)))
-    protected = (*MANIFEST['protected_paths'], 'gradle/wrapper', 'gradlew', 'gradlew.bat', 'scripts/signing',
+    protected = (*MANIFEST['protected_paths'], 'scripts/native', 'buildSrc', 'gradle/wrapper', 'gradlew', 'gradlew.bat', 'scripts/signing',
                  'gradle/gradle-daemon-jvm.properties', 'gradle.properties', 'app.properties')
     results = {'protected-paths': [], 'freeup-unchanged': [], 'dependency-license-review': [], 'webdav-sinks': []}
     for name in paths:
@@ -135,19 +136,26 @@ def tasks(shard):
         ('NoML', 'WithML'), ('Debug', 'Staging', 'Release', 'Gplay'))]
 
 
-def require_test_results(candidate):
+def require_test_results(candidate, release=False):
+    required = set(TEST_CLASSES)
+    if release:
+        required.add('OverwriteTransactionTest')
     seen = set()
     for module in ('pro/engine', 'pro/app', 'app/commonApp'):
         for report in (candidate / module / 'build/test-results').glob('*/TEST-*.xml'):
             for case in ET.parse(report).iter('testcase'):
                 name = case.get('classname', '').split('.')[-1]
-                if name in TEST_CLASSES:
+                if name in required:
+                    if name == 'OverwriteTransactionTest':
+                        require(module == 'pro/app' and report.parent.name == 'testDebugUnitTest' and
+                                case.get('classname') == 'dev.refrapro.app.OverwriteTransactionTest',
+                                'Unexpected overwrite test provenance')
                     require(not any(case.find(t) is not None for t in ('skipped', 'failure', 'error')), 'Skipped/failed: ' + name)
                     seen.add(name)
-    require(seen == set(TEST_CLASSES), 'Missing mandatory test results: ' + ', '.join(sorted(set(TEST_CLASSES) - seen)))
+    require(seen == required, 'Missing mandatory test results: ' + ', '.join(sorted(required - seen)))
 
 
-def build(candidate, shard):
+def build(candidate, shard, release=False):
     # Only call in a disposable runner; no signing credentials, GH token or job control files.
     env = {k: v for k, v in os.environ.items() if k in {
         'HOME', 'USER', 'PATH', 'LANG', 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'TMPDIR', 'GRADLE_USER_HOME'}}
@@ -163,7 +171,14 @@ def build(candidate, shard):
         p = subprocess.run(cmd, cwd=candidate, env=env, timeout=18000)
         require(p.returncode == 0, 'Gradle failed in ' + shard + '; see job log')
         if shard == 'tests':
-            require_test_results(candidate)
+            require_test_results(candidate, release)
+        if release and shard == 'online:Arm64-v8a':
+            output = candidate / 'app/androidApp/build/outputs/apk/arm64-v8aNoML/release'
+            files = list(output.glob('*.apk'))
+            require(len(files) == 1 and files[0].resolve() == files[0], 'Missing or ambiguous ARM64 release')
+            target = Path.cwd() / 'outgoing'
+            target.mkdir()
+            shutil.copyfile(files[0], target / 'unsigned.apk')
     finally:
         if offline:
             config.write_text(original)
@@ -175,6 +190,7 @@ def main():
     parser.add_argument('--base', required=True, help='trusted default branch SHA')
     parser.add_argument('--tip')
     parser.add_argument('--upstream')
+    parser.add_argument('--release', action='store_true', help='Require overwrite tests and stage ARM64 output for isolated signing')
     parser.add_argument('--stage', choices=['static', 'all', *SHARDS], default='all')
     parser.add_argument('--report-dir', type=Path)
     parser.add_argument('--dry-run', action='store_true')
@@ -185,6 +201,17 @@ def main():
     try:
         result = audit(candidate, args.base, args.upstream, args.tip)
         result['stage'] = args.stage
+        if args.release:
+            require(args.upstream and args.tip, 'Release mode requires pinned upstream and candidate')
+            require_device_acceptance(candidate, args.base, args.tip)
+            require(git(candidate, 'merge-base', args.base, args.tip) == args.base, 'Default branch moved')
+            require((candidate / 'pro/app/src/test/java/dev/refrapro/app/OverwriteTransactionTest.kt').is_file(),
+                    'Overwrite tests not implemented; publication blocked')
+            require(not git(candidate, 'diff', '--name-only', args.base, args.tip, '--',
+                            ':(glob)app/**/CloudDownload*.kt', ':(glob)app/**/FreeUpSpace*.kt'),
+                    'Download or cleanup behavior changed')
+            require(not git(candidate, 'log', '--format=%H', '--grep=^Refra Pro AI suggestion:', args.base + '..' + args.tip),
+                    'AI suggestions cannot be auto-promoted')
         if args.dry_run:
             result['dry_run'] = True
             result['planned'] = {stage: tasks(stage) for stage in shards}
@@ -194,7 +221,7 @@ def main():
                 require(tests.returncode == 0, 'Automation script tests failed')
                 outputs(matrix=json.dumps({'shard': SHARDS}))
             for stage in shards:
-                build(candidate, stage)
+                build(candidate, stage, args.release)
     except (OSError, KeyError, ValueError, TypeError, ET.ParseError, subprocess.SubprocessError) as exc:
         result.update(passed=False, reason=safe(exc))
     emit(result, 'Refra Pro validation · ' + args.stage, None if args.dry_run else args.report_dir, 'validation-report')

@@ -64,14 +64,21 @@ class StaticChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Skipped/failed'):
                 validate.require_test_results(candidate)
 
-    def test_validation_only_workflow(self):
+    def test_opt_in_promotion_workflow(self):
         text = (ROOT / '.github/workflows/upstream-sync.yml').read_text()
         jobs = re.split(r'^  ([a-z-]+):\n', text.split('\njobs:\n')[1], flags=re.M)
         permissions = dict(zip(jobs[1::2], jobs[2::2]))
         for permission, expected in [('issues', {'conflict-report', 'failure-report'}),
-                                     ('contents', {'sync'}), ('pull-requests', {'conflict-report'})]:
+                                     ('contents', {'sync', 'promote'}), ('pull-requests', {'conflict-report'})]:
             self.assertEqual({j for j, spec in permissions.items() if f'{permission}: write' in spec}, expected)
-        self.assertNotRegex(text, r'secrets\.|pull_request_target|gradlew|gh release|git push|git merge|continue-on-error')
+        self.assertEqual({j for j, spec in permissions.items() if 'secrets.' in spec}, {'sign'})
+        for name in ('sign', 'promote'):
+            self.assertIn("vars.UPSTREAM_AUTO_RELEASE == 'true'", permissions[name])
+            self.assertIn("needs.plan.outputs.release == '--release'", permissions[name])
+            self.assertNotIn('path: candidate', permissions[name])
+        self.assertIn('needs.verify.result', permissions['sign'])
+        self.assertIn('needs.sign.outputs.artifact', permissions['promote'])
+        self.assertNotRegex(text, r'pull_request_target|gradlew|gh release|git push|git merge|continue-on-error')
         for action in re.findall(r'uses: (\S+)', text):
             self.assertRegex(action, r'@[a-f0-9]{40}$')
 
