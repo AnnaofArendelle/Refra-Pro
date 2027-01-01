@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name=".ProActivity"
+            android:exported="false"
+            android:label="Refra Pro"
+            android:theme="@style/Theme.RefraPro" />
+        <activity-alias android:name="dev.refrapro.app.ShareAlias"
+            android:enabled="false" android:exported="true"
+            android:targetActivity=".ProActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity-alias>
+    </application>
+</manifest>

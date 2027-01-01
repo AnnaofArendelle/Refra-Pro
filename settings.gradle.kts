@@ -47,6 +47,7 @@ include(":app:androidApp")
 // REFRA_PRO_HOOK_BEGIN H1
 include(":pro:api")
 include(":pro:engine")
+include(":pro:app")
 // REFRA_PRO_HOOK_END H1
 include(":app:commonApp")
 include(":app:desktopApp")

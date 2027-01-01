@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="refra_pro_name">Refra Pro</string>
+    <string name="refra_pro_notification_channel">媒体压缩</string>
+    <string name="refra_pro_notification_title">Refra Pro 正在压缩媒体</string>
+    <string name="refra_pro_notification_text">请保持应用运行，直到批次完成。</string>
+</resources>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="refra_pro_name">Refra Pro</string>
+    <string name="refra_pro_notification_channel">Media compression</string>
+    <string name="refra_pro_notification_title">Refra Pro is compressing media</string>
+    <string name="refra_pro_notification_text">Keep Refra Pro open until the batch finishes.</string>
+</resources>
