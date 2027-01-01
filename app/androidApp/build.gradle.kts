@@ -203,8 +203,8 @@ android {
         applicationId = "app.refrapro"
         minSdk = 29
         targetSdk = 37
-        versionCode = 60201001
-        versionName = refraProVersionName ?: "6.0.2-pro.1"
+        versionCode = 60201002
+        versionName = refraProVersionName ?: "6.0.2-pro.2"
         // REFRA_PRO_HOOK_END H2
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

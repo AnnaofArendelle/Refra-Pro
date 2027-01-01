@@ -51,7 +51,7 @@ jobs:
           ./gradlew --no-daemon --no-configuration-cache --max-workers=2 --console=plain \
             -Pkotlin.compiler.execution.strategy=in-process -PrefraPro.unsigned=true \
             :pro:engine:testDebugUnitTest :pro:app:testDebugUnitTest \
-            :app:commonApp:testAndroidHostTest --tests '*FreeUpSpace*' \
+            :app:commonApp:testAndroidHostTest --tests '*FreeUpSpace*' --tests '*PrunedUploadDedupTest' \
             :app:androidApp:assembleArm64-v8aNoMLRelease
           python3 -B -c 'import sys; from pathlib import Path; sys.path.insert(0,"scripts/refra-pro"); import validate; validate.require_test_results(Path.cwd(), release=sys.argv[1] == "true")' '${{ inputs.require_overwrite_tests }}'
       - name: Check package and compute checksum

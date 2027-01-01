@@ -43,6 +43,37 @@ OVERWRITE_CASES = frozenset((
     'damagedQuarantineNeverOverwritesAGoodResult',
 ))
 
+# These methods must actually execute on the declared test target. A class name alone
+# is not evidence that the stress and post-pruning paths ran.
+RETENTION_CASES = {
+    'dev.refrapro.regression.PrunedUploadDedupTest': ('app/commonApp', 'testAndroidHostTest', {
+        'pruningPreservesPublishingGuardAndDuplicateBlock'}),
+    'dev.refrapro.app.BatchPagerTest': ('pro/app', 'testDebugUnitTest', {'stress3000', 'stress5000'}),
+    'dev.refrapro.app.ProBadgeCacheTest': ('pro/app', 'testDebugUnitTest', {
+        'boundedAccessOrderAndInvalidation', 'observerBurstOnlyRefreshesSubscribedId',
+        'invalidationCancelsVerificationAndMissingRowsFailClosed'}),
+    'dev.refrapro.app.OverwriteTransactionTest': ('pro/app', 'testDebugUnitTest', {
+        'maintenanceRejectsConcurrentRecoveryAndReusedMediaIdEvenWithIdenticalBytes',
+        'coldRecoveryDoesNotExpireAndUnlinkFailureRetriesWithoutMediaWrites',
+        'legacyExpiredWithBackupRechecksFingerprintAndPendingBeforeRetry'}),
+}
+
+
+def require_retention_results(candidate):
+    for name, (module, target, methods) in RETENTION_CASES.items():
+        report = candidate / module / 'build/test-results' / target / f'TEST-{name}.xml'
+        require(report.is_file() and not report.is_symlink(), 'Missing retention report: ' + name)
+        seen = set()
+        for case in ET.parse(report).iter('testcase'):
+            method = (case.get('name') or '').removesuffix('()')
+            require(case.get('classname') == name and method and method not in seen,
+                    'Unexpected or duplicate test in ' + name)
+            require(not any(case.find(t) is not None for t in ('skipped','failure','error')),
+                    'Invalid retention result: ' + method)
+            seen.add(method)
+        require(methods <= seen, 'Missing retention cases: ' + ', '.join(sorted(methods - seen)))
+
+
 def source(root, name):
     path = root / name
     require(path.resolve() == path, 'Symbolic link in checked source path')
@@ -177,6 +208,7 @@ def require_test_results(candidate, release=False):
                     require(not any(case.find(t) is not None for t in ('skipped', 'failure', 'error')), 'Skipped/failed: ' + name)
                     seen.add(name)
     require(seen == required, 'Missing mandatory test results: ' + ', '.join(sorted(required - seen)))
+    require_retention_results(candidate)
     if release:
         require(OVERWRITE_CASES <= overwrite_seen, 'Missing overwrite fault cases: ' + ', '.join(sorted(OVERWRITE_CASES - overwrite_seen)))
 
@@ -245,6 +277,10 @@ def main():
             if args.stage in ('all', 'static'):
                 tests = subprocess.run([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', 'scripts/refra-pro/tests'], cwd=ROOT)
                 require(tests.returncode == 0, 'Automation script tests failed')
+                index_test = ROOT / 'pro/app/src/test/python/test_overwrite_index.py'
+                require(index_test.is_file(), 'Missing receipt index tests')
+                subprocess.run([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', str(index_test.parent)],
+                               cwd=ROOT, check=True)
                 outputs(matrix=json.dumps({'shard': SHARDS}))
             for stage in shards:
                 build(candidate, stage, args.release)

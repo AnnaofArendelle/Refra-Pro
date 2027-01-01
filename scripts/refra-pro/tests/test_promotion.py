@@ -124,11 +124,16 @@ class Safety(unittest.TestCase):
             xml.write_text('<testsuite>' + tests + '</testsuite>')
             with self.assertRaisesRegex(ValueError, 'OverwriteTransactionTest'):
                 validate.require_test_results(root, release=True)
+            from test_validate import retention_reports
+            retention_reports(root)
+            xml = folder / 'TEST-dev.refrapro.app.OverwriteTransactionTest.xml'
+            tests = ''
+            extra = validate.RETENTION_CASES['dev.refrapro.app.OverwriteTransactionTest'][2]
             cases = sorted(validate.OVERWRITE_CASES)
             def report_for(methods, skipped=False):
                 return '<testsuite>' + tests + ''.join(
                     f'<testcase classname="dev.refrapro.app.OverwriteTransactionTest" name="{method}">'
-                    + ('<skipped/>' if skipped else '') + '</testcase>' for method in methods
+                    + ('<skipped/>' if skipped else '') + '</testcase>' for method in sorted(set(methods) | extra)
                 ) + '</testsuite>'
             xml.write_text(report_for(cases[:1]))
             with self.assertRaisesRegex(ValueError, 'Missing overwrite fault cases'):

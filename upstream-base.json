@@ -3,7 +3,7 @@
   "tag": "6.0.2",
   "commit": "06df2632d59f972abb777bf5f724f5de4b3ed2c9",
   "license_digest": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
-  "refra_pro_tag": "6.0.2-pro.1",
+  "refra_pro_tag": "6.0.2-pro.2",
   "upstream_version_code": 60201,
-  "refra_pro_version_code": 60201001
+  "refra_pro_version_code": 60201002
 }

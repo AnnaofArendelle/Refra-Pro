@@ -88,6 +88,53 @@ kill "$A" "$B"
 
 `adb reverse` 只证明本地 HTTP WebDAV 路径；若验收目标包括 Nextcloud、ownCloud，各需真实隔离账户重复 W1、W3–W8，不能把模拟服务器等价为服务器特有行为。保留启动版本、设备、编解码器、输入、实际结果和脱敏日志。
 
+## 6.0.2-pro.2：大批次、覆盖、清理一次验收
+
+使用同一份已验签的 ARM64 `app.refrapro` 候选包执行下列步骤和 [覆盖故障矩阵](overwrite-acceptance.md)，记录同一组提交 SHA、APK SHA-256 和设备信息。**不再单独验收旧版 `b94c37a`。** 若从同证书旧候选升级，先确认没有未恢复事务、重要照片另有备份，再 `adb install -r <新版.apk>`；不要卸载、不要清数据。下文针对正式包名，若运行 Debug 断点测试应明确切换包名，不能把 Debug 结果当作候选的实机证据。
+
+### 大批次基线与观测
+
+先准备独立测试账户，关闭自动释放空间。选一张可安全删除、不含个人信息、能明显压小的 JPEG `sample.jpg`。用下面的命令在**测试主机新建目录**生成 3,000 张；第二轮改为 5,000 张，使用不同批次目录。复制前核算设备空间（含输入、压缩副本和隔离原件），不足则先换小样本或设备，不要占满生产手机。相同内容用于压测不同的 MediaStore 行，不表示跨 URI 自动去重。
+
+```bash
+set -euo pipefail
+PKG=app.refrapro
+N=3000
+CASE=$(mktemp -d)
+mkdir "$CASE/media"
+python3 - "$N" "$CASE/media" <<'PY'
+from pathlib import Path
+import shutil,sys
+for number in range(int(sys.argv[1])):
+    shutil.copyfile('sample.jpg', Path(sys.argv[2]) / f'QA-{number:05}.jpg')
+PY
+adb shell df -h /sdcard
+adb push "$CASE/media/." "/sdcard/Pictures/RP-${N}-$(basename "$CASE")/"
+# 用图库重新扫描或重启测试机，待相册可见数量等于 N，再开始记录。
+adb shell dumpsys package "$PKG" > "$CASE/package.txt"
+adb shell dumpsys meminfo "$PKG" > "$CASE/memory-before.txt"
+adb logcat -b main -b system -b crash -v threadtime -T 1 > "$CASE/run.log" & LOG_PID=$!
+```
+
+| 项 | 在同一新版上执行 | 核对证据 |
+|---|---|---|
+| B1 | 先保留模式，整册选择 3,000 项；再新建一批 5,000 项。徽标关闭/开启各测，处理中滚动时间线、切后台并返回。 | 通知进度单调、末项达到总数；完成/无收益/本来就小/失败/取消之和为 N。原件哈希与时间不变。不能用仅打开选择器代替跑完批次。 |
+| B2 | 每处理约 500 项及结束后，在同一终端执行 `adb shell dumpsys meminfo "$PKG" >> "$CASE/memory-samples.txt"`，注明进度；记录 Java Heap、Native Heap、总 PSS、进程 PID。 | 观察预热后的回落及峰值，不以单次总内存作判据。后台重启后核对恢复进度、不重复产物。为避免混淆，另测中等分辨率实拍样本。 |
+| B3 | 打开优化历史、原件恢复，连续点击加载更多并刷新，包含相同时间戳数据，检查 100 条首屏、窗口滑动和回到最新。 | 分页顺序稳定，无丢行/重行；待恢复项仍可授权或导出。执行 A1–A9 与 F1–F10，优先使用少量测试件验证回滚，未验证前不要覆盖大批真实原件。 |
+| B4 | 使用测试时钟夹具跑满 30 天前后；另在有真实到期数据的设备启动应用或等待 WorkManager。检查 `adb shell dumpsys jobscheduler`，不要变更生产机系统时间。 | 满期的已结束批次保留一次摘要，不提前清理或漏计。隔离副本仅在提交满 30 天、身份和内容仍匹配、无待恢复事务时回收；权限丢失、卷离线、第三方编辑及未知状态均保留。每日调度可能受省电策略延后。 |
+| B5 | 重跑 W1–W9。同一账户同一目录先成功 PUT，记录日志；明细和成功回执剪枝后，在远端内容未变时重跑备份。另对未完成发布、体积小于阈值的条目触发备份。 | 已备份项不产生第二次 PUT，未完成项仍拒绝。原有远端校验可能重新读取内容；不要把 GET/PROPFIND 误计为 PUT。分账户检查拒绝记录最多 200 条。 |
+
+### 崩溃、ANR 或进程消失
+
+```bash
+adb shell dumpsys meminfo "$PKG" > "$CASE/memory-after.txt"
+adb logcat -b crash -d -v threadtime > "$CASE/crash.log"
+adb shell dumpsys activity exit-info "$PKG" > "$CASE/exit-info.txt" # Android 11+
+kill "$LOG_PID"
+```
+
+若仍崩溃，**暂停归因，先提供脱敏后的 logcat 崩溃栈**：从 `FATAL EXCEPTION` 及进程行到所有 `Caused by` 和末帧；原生崩溃附 `Fatal signal` 和 backtrace。附上触发时间、API/机型、版本、模式、条数、进度、徽标与剩余空间。若无 Java 崩溃栈，保留退出原因、ANR/系统内存记录，注明未取得栈；不据此猜测 OOM 或数据库故障。不要在公共 Issue 提交私密路径、媒体、凭据或原始完整日志。
+
 ## 边界与限制
 
 - 保留模式不原位替换。视频只输出 MP4，硬件/容器限制和位置、额外轨道变化受 Photo Compressor 引擎约束。

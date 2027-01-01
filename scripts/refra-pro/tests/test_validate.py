@@ -16,7 +16,30 @@ import report
 import validate
 
 
+def retention_reports(root):
+    for name, (module, target, methods) in validate.RETENTION_CASES.items():
+        directory = root / module / 'build/test-results' / target
+        directory.mkdir(parents=True, exist_ok=True)
+        tests = set(methods)
+        if name.endswith('.OverwriteTransactionTest'):
+            tests.update(validate.OVERWRITE_CASES)
+        (directory / f'TEST-{name}.xml').write_text('<testsuite>' + ''.join(
+            f'<testcase classname="{name}" name="{method}"/>' for method in tests) + '</testsuite>')
+
+
 class StaticChecks(unittest.TestCase):
+    def test_pruning_and_stress_reports_are_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            retention_reports(root)
+            validate.require_retention_results(root)
+            report = next(root.rglob('TEST-*PrunedUploadDedupTest.xml'))
+            original = report.read_text()
+            for invalid in ('<testsuite/>', original.replace('/>', '><skipped/></testcase>')):
+                report.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    validate.require_retention_results(root)
+
     def test_hooks_are_present(self):
         ok, detail = validate.stage_hooks(ROOT)
         self.assertTrue(ok, detail)
@@ -59,6 +82,7 @@ class StaticChecks(unittest.TestCase):
             xml = '<testsuite>' + ''.join(f'<testcase classname="app.{n}"/>' for n in validate.TEST_CLASSES) + '</testsuite>'
             path = folder / 'TEST-gates.xml'
             path.write_text(xml)
+            retention_reports(candidate)
             validate.require_test_results(candidate)
             path.write_text(xml.replace('/>', '><skipped/></testcase>', 1))
             with self.assertRaisesRegex(ValueError, 'Skipped/failed'):
