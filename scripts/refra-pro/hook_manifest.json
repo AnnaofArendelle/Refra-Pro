@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "upstream_repo": "IacobIonut01/ReFra",
+  "protected_paths": [
+    ".github",
+    "scripts/refra-pro",
+    "pro",
+    "upstream-base.json",
+    "licenses"
+  ],
+  "license_files": [
+    "LICENSE",
+    "licenses/photo-compressor-LICENSE.txt",
+    "pro/engine/LICENSE"
+  ],
+  "freeup_paths": [
+    "app/commonApp/src/androidMain/kotlin/com/dot/gallery/cloud/sync/FreeUpSpaceEngine.kt",
+    "app/commonApp/src/androidMain/kotlin/com/dot/gallery/cloud/sync/FreeUpSpaceWorker.kt",
+    "app/commonApp/src/androidMain/kotlin/com/dot/gallery/cloud/ui/space/FreeUpSpaceViewModel.kt"
+  ],
+  "hooks": [
+    {
+      "id": "H1",
+      "file": "settings.gradle.kts",
+      "anchor": "include(\":pro:api\")",
+      "purpose": "Include the isolated Pro modules"
+    },
+    {
+      "id": "H2",
+      "file": "app/androidApp/build.gradle.kts",
+      "anchor": "applicationId = \"app.refrapro\"",
+      "purpose": "Coexist with upstream through a distinct application id"
+    },
+    {
+      "id": "H3",
+      "file": "app/feature/settings/src/commonMain/kotlin/com/dot/gallery/feature/settings/ui/SettingsScreenContent.kt",
+      "anchor": "ProBridge.openSettings()",
+      "purpose": "Single opt-in settings entry"
+    },
+    {
+      "id": "H4",
+      "file": "app/core/ui/src/commonMain/kotlin/com/dot/gallery/core/presentation/components/MediaImage.kt",
+      "anchor": "showProUploadable",
+      "purpose": "Top-left uploadable badge"
+    },
+    {
+      "id": "H5",
+      "file": "app/commonApp/src/androidMain/kotlin/com/dot/gallery/cloud/sync/CloudUploadWorker.kt",
+      "anchor": "gatedCandidates",
+      "additional_anchors": [
+        "\"execute\"",
+        "\"verify\"",
+        "ProUploadBlocked"
+      ],
+      "purpose": "Queue admission gate before remote checks"
+    },
+    {
+      "id": "H6",
+      "file": "app/commonApp/src/webdav/kotlin/com/dot/gallery/cloud/webdav/WebDavMediaProvider.kt",
+      "anchor": "openLocalUpload",
+      "purpose": "Verified snapshot before WebDAV local bytes are opened",
+      "additional_anchors": [
+        "\"copy\""
+      ]
+    },
+    {
+      "id": "H7",
+      "file": "app/commonApp/src/androidMain/kotlin/com/dot/gallery/cloud/ui/backup/CloudBackupDashboardContent.kt",
+      "anchor": "proDenials",
+      "purpose": "Show blocked upload reasons in the backup panel",
+      "additional_anchors": [
+        "proDenials.filter"
+      ]
+    },
+    {
+      "id": "H8",
+      "file": "app/androidApp/src/main/kotlin/com/dot/gallery/GalleryApp.kt",
+      "anchor": "ProRuntime.init",
+      "purpose": "Install the Pro runtime",
+      "additional_anchors": [
+        "ProRuntime.schedulerReady()"
+      ]
+    },
+    {
+      "id": "H9",
+      "file": "app/androidApp/src/main/AndroidManifest.xml",
+      "anchor": "android:localeConfig=\"@xml/locales_config\"",
+      "purpose": "Android per-app locale configuration"
+    },
+    {
+      "id": "H10",
+      "file": "app/androidApp/build.gradle.kts",
+      "anchor": "refraPro.unsigned",
+      "purpose": "CI unsigned build boundary"
+    }
+  ]
+}
