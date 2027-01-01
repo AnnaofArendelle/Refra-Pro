@@ -1,4 +1,15 @@
-# ReFra
+# Refra Pro
+
+Unofficial Android fork of [ReFra 6.0.2](https://github.com/IacobIonut01/ReFra/tree/6.0.2), with manual compression based on [Photo Compressor by Abhinav Singh](https://github.com/imabhinavdev/photo-compressor/tree/v1.0.7). Both projects use Apache-2.0.
+
+在设置中启用 Refra Pro。手动压缩默认保留原件；WebDAV 门禁需另外打开。**非官方版本，所有 Pro 功能默认关闭。**
+
+- [Actions: build an unsigned ARM64 Release APK](../../actions/workflows/refra-pro-release.yml) — not a published or installable release; signing is separate.
+- [Device & WebDAV checks](docs/refra-pro/device-smoke.md) · [Upstream changes](docs/upstream-changes.md) · [Sync guide](docs/refra-pro/sync.md) · [Licenses](docs/refra-pro/dependencies.md)
+
+---
+
+## Original upstream README — the following download links and signatures refer to ReFra, not Refra Pro
 > An Android Gallery app built with Jetpack Compose.
 > 
 > The goal of this project is to create and bring the Gallery app everyone wants, with the features everyone needs. FOSS
