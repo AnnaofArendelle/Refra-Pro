@@ -1,0 +1,96 @@
+name: Refra Pro · Sign and publish Latest
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_latest:
+        description: 'Publish to GitHub Releases (requires completed M4/physical-device acceptance and configured signing secrets); off runs a disposable-key test'
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: refra-pro-sign-and-publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'AnnaofArendelle/Refra-Pro' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: read
+    uses: ./.github/workflows/refra-pro-release.yml
+    with:
+      require_overwrite_tests: ${{ inputs.publish_latest }}
+
+  sign:
+    needs: build
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: Refra-Pro-arm64-NoML-release-unsigned
+          path: unsigned
+      - name: Prepare and verify unsigned APK
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;37.0.0'
+          (cd unsigned && sha256sum --strict -c SHA256SUMS)
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 unsigned/Refra-Pro-arm64-v8a-NoML-release-unsigned.apk
+          python3 -B scripts/refra-pro/check_release_apk.py unsigned/Refra-Pro-arm64-v8a-NoML-release-unsigned.apk
+          mkdir -p dist
+      - name: Test signing with an ephemeral key (not uploaded)
+        if: '!inputs.publish_latest'
+        run: bash scripts/refra-pro/signing/sign.sh unsigned/Refra-Pro-arm64-v8a-NoML-release-unsigned.apk "$RUNNER_TEMP/signing-test.apk" --self-test
+      - name: Sign and verify using the Refra Pro release certificate
+        if: inputs.publish_latest
+        env:
+          REFRA_KEYSTORE_B64: ${{ secrets.REFRA_KEYSTORE_B64 }}
+          REFRA_STORE_PASSWORD: ${{ secrets.REFRA_STORE_PASSWORD }}
+          REFRA_KEY_ALIAS: ${{ secrets.REFRA_KEY_ALIAS }}
+          REFRA_KEY_PASSWORD: ${{ secrets.REFRA_KEY_PASSWORD }}
+          REFRA_CERT_SHA256: ${{ vars.REFRA_CERT_SHA256 }}
+        run: bash scripts/refra-pro/signing/sign.sh unsigned/Refra-Pro-arm64-v8a-NoML-release-unsigned.apk dist/Refra-Pro-arm64-v8a-NoML-release.apk
+      - name: Record signed APK metadata, checksum and changelog
+        if: inputs.publish_latest
+        run: |
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 dist/Refra-Pro-arm64-v8a-NoML-release.apk
+          python3 -B scripts/refra-pro/check_release_apk.py dist/Refra-Pro-arm64-v8a-NoML-release.apk --changelog dist/CHANGELOG.md
+          (cd dist && sha256sum Refra-Pro-arm64-v8a-NoML-release.apk CHANGELOG.md > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.publish_latest
+        with:
+          name: Refra-Pro-verified-release
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  latest:
+    needs: sign
+    if: inputs.publish_latest
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: Refra-Pro-verified-release
+          path: dist
+      - name: Publish signed APK as Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(python3 -c 'import json; print(json.load(open("upstream-base.json"))["refra_pro_tag"])')
+          python3 -B scripts/refra-pro/publish_latest.py --tag "$tag" --commit "$GITHUB_SHA" --assets dist

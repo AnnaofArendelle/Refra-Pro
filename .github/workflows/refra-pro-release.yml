@@ -2,6 +2,11 @@ name: Refra Pro · Release APK
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      require_overwrite_tests:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,9 +24,15 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Verify source hooks and sync tests
         run: |
-          python3 -B -m unittest discover -s scripts/refra-pro/tests -v
+          python3 -B scripts/refra-pro/validate.py --base "$GITHUB_SHA" --candidate . --stage static
+          base=$(python3 -c 'import json; print(json.load(open("upstream-base.json"))["commit"])')
+          git diff --exit-code "$base" "$GITHUB_SHA" -- 'app/**/FreeUpSpace*.kt' 'app/**/cloud/ui/space/**' 'app/**/CloudDownload*.kt'
+      - name: Require overwrite tests for public release
+        if: inputs.require_overwrite_tests
+        run: test -f pro/app/src/test/java/dev/refrapro/app/OverwriteTransactionTest.kt
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
@@ -42,6 +53,18 @@ jobs:
             :pro:engine:testDebugUnitTest :pro:app:testDebugUnitTest \
             :app:commonApp:testAndroidHostTest --tests '*FreeUpSpace*' \
             :app:androidApp:assembleArm64-v8aNoMLRelease
+          python3 -B -c 'import sys; from pathlib import Path; sys.path.insert(0,"scripts/refra-pro"); import validate; validate.require_test_results(Path.cwd())'
+      - name: Check overwrite transaction test evidence
+        if: inputs.require_overwrite_tests
+        run: |
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          reports = pathlib.Path('pro/app/build/test-results/testDebugUnitTest').glob('TEST-*.xml')
+          cases = [c for report in reports for c in ET.parse(report).iter('testcase')
+                   if c.get('classname', '').endswith('.OverwriteTransactionTest')]
+          if not cases or any(c.find(t) is not None for c in cases for t in ('skipped', 'failure', 'error')):
+              raise SystemExit('Overwrite transaction tests did not all run successfully')
+          PY
       - name: Check package and compute checksum
         run: |
           set -euo pipefail
