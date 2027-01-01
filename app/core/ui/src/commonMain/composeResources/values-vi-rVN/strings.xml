@@ -13,7 +13,7 @@
     <string name="cutout_share_failed">Chia sẻ đối tượng cắt thất bại</string>
     <string name="cutout_save_failed">Lưu đối tượng cắt thất bại</string>
     <string name="cutout_saved">Đã lưu hình cắt vào Pictures/Cutouts</string>
-    <string name="app_name">ReFra</string>
+    <string name="app_name">Refra Pro</string>
     <string name="app_dev">bởi %1$s</string>
     <string name="app_dev_name">IacobIonut01</string>
     <string name="version_build_format">v%1$s (%2$d)</string>

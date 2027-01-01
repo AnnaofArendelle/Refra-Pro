@@ -1,0 +1,12 @@
+Refra Pro compression engine
+============================
+
+The sources under src/main/java/app/photocompressor/ are vendored from
+imabhinavdev/photo-compressor, tag v1.0.7 (Apache License 2.0).
+
+Upstream: https://github.com/imabhinavdev/photo-compressor
+License:  https://www.apache.org/licenses/LICENSE-2.0
+
+Only the engine, model contracts, and the storage-space helpers required by the
+engine are included. The upstream Android application, UI, job database, updater,
+notifications, and SAF replacement layer are not part of this module.

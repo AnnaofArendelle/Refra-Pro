@@ -13,7 +13,7 @@
     <string name="cutout_share_failed">Échec du partage de l'objet découpé</string>
     <string name="cutout_save_failed">Échec de l'enregistrement de l'objet découpé</string>
     <string name="cutout_saved">Découpé sauvegardé dans Images/Découpages</string>
-    <string name="app_name">ReFra</string>
+    <string name="app_name">Refra Pro</string>
     <string name="app_dev">par %1$s</string>
     <string name="app_dev_name">IacobIonut01</string>
     <string name="version_build_format">v%1$s (%2$d)</string>

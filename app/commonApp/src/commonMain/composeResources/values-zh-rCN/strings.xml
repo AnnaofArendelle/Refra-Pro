@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">ReFra</string>
+    <string name="app_name">Refra Pro</string>
     <string name="default_image_editor_builtin">内置编辑器</string>
     <string name="default_image_editor_studio">ReFra 编辑器（预览）</string>
     <string name="nav_albums">相册</string>
