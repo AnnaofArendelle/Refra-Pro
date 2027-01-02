@@ -1,6 +1,6 @@
 # Refra Pro 手动签名和发布
 
-[签名与 Latest 工作流](https://github.com/AnnaofArendelle/Refra-Pro/actions/workflows/refra-pro-latest.yml) 必须从受信任的默认分支 `refra-pro` 手动运行。两个选项都不勾选时，用一次性密钥验签，不上传试签名 APK。只勾选 `signed_candidate` 时，使用 Refra Pro 正式证书签发可安装的真机验收 APK，并保存在 Actions Artifacts；不创建 GitHub Release。`publish_latest` 必须等目标版本真机验收通过才可勾选。[仅构建工作流](https://github.com/AnnaofArendelle/Refra-Pro/actions/workflows/refra-pro-release.yml) 仍可单独运行。
+**一次构建，按制品发布。** 先在默认分支 `refra-pro` 手动运行[签名候选](https://github.com/AnnaofArendelle/Refra-Pro/actions/workflows/refra-pro-latest.yml)，勾选 `signed_candidate`。未勾选时只用一次性密钥自检。候选工作流无发布权限；[仅构建](https://github.com/AnnaofArendelle/Refra-Pro/actions/workflows/refra-pro-release.yml) 的 unsigned 包不可用于发布。验收后使用独立的[发布已验收 APK](https://github.com/AnnaofArendelle/Refra-Pro/actions/workflows/refra-pro-publish.yml)，它不运行 Gradle，不读取签名密钥，不重新签名。
 
 **公开发布的前提：** 先核验安全覆盖和恢复、通过该事务的故障测试，以及完成真机和 WebDAV 验收，并取得用户对目标版本的确认。公开发布分支要求实际产生未被跳过的 `OverwriteTransactionTest` 测试报告；缺失时停止。[上游同步](sync.md)默认仅验证候选；只有单独批准并配置自动发布选项才可晋级。80 个上游变体的检查不由这条手动 ARM64 路径替代。
 
@@ -48,9 +48,10 @@ gh variable set REFRA_CERT_SHA256 -R "$repo" --body '<keytool 输出的证书 SH
 
 ## 第一次发布或从失败继续
 
-1. 在真机与 M4 验收全绿且签名已配置时，从默认分支点击 **Run workflow**，显式勾选 `publish_latest`。版本仍来自经过审核的基线记录；APK 的版本名、ABI 偏移后 versionCode 必须对应。正式版 `app.refrapro` 与早先的 `.debug` 试用包是不同应用，不会自动迁移数据。
-2. 验证通过后，先建草稿，再上传 APK、`SHA256SUMS`、`CHANGELOG.md`，比对 GitHub 报告的 SHA-256，最后公开并标记 Latest。已公开版本不会被覆盖，也不会移动 tag。
-3. 草稿阶段失败时，从**同一次 Actions 运行**重跑失败的发布 job，复用它的签名产物。不要用不同内容覆盖同名资产，也不要手动跳过签名和测试；若默认分支或产物已变，先检查草稿差异，按需要另选新版本。发布脚本 `--dry-run` 不写入 GitHub。
+1. 在候选运行的 Summary 记录 `Run ID`、`Artifact ID`、`Commit`、`APK SHA-256`。下载 `Refra-Pro-verified-release` 并独立计算**所测 APK** 的 SHA-256，不使用外层 ZIP 哈希。验收通过后，除上面的 `REFRA_OVERWRITE_ACCEPTED_SHA` 外，还需由发布负责人设置 `REFRA_ACCEPTED_APK`，格式为 `运行ID:制品ID:小写APK哈希`。例如 `gh variable set REFRA_ACCEPTED_APK -R AnnaofArendelle/Refra-Pro --body "$RUN_ID:$ARTIFACT_ID:$APK_SHA256"`。不要将另一轮构建的哈希填入，即使提交完全相同。
+2. 在 **Publish accepted APK** 选择默认分支，分别填入 `candidate_run`、`artifact_id`、`apk_sha256`。首次保持 `preview=true`，只读下载并核验来源、提交、制品有效期、归档摘要、APK 字节、包名、版本、ABI、对齐与证书。预演不写入仓库，不验证是否可覆盖同名版本。验收提交之后仅允许文档、工作流及发布工具的差异。
+3. 预演通过且确认允许公开后，用相同输入取消 `preview`。发布 job 会重新下载同一制品 ID，检查验收凭证，再以**候选原始提交**为标签目标，上传原有 APK、`SHA256SUMS` 和 `CHANGELOG.md`。核对远端摘要后标记 Latest，并从公开地址回读 APK 核验大小及 SHA-256。
+4. 缺件、过期、哈希或证书不符均阻断，不自动重建；需新候选时重新验收。草稿失败只能用同一组凭证重试。已公开的同名版本永不覆盖；若发布后回读失败，先人工核实，不要移动标签或重签。
 
 ## 回滚
 
@@ -76,7 +77,7 @@ BT="${ANDROID_HOME:?}/build-tools/37.0.0"
 
 | ID | 操作或故障 | 必须观察到的结果 |
 |---|---|---|
-| R1 | 从可信默认分支手动演练，`publish_latest=false`；检查 jobs、日志和所有 artifacts | 无正式密钥输入；签名自检包含错误指纹拒绝，v2/v3 成功且仅一个签名者。只保留未签名构建，公开发布跳过，GitHub 上无新 tag 或 Release。 |
+| R1 | 从可信默认分支手动演练，`signed_candidate=false`；检查 jobs、日志和所有 artifacts | 无正式密钥输入；签名自检包含错误指纹拒绝，v2/v3 成功且仅一个签名者。只保留未签名构建，公开发布跳过，GitHub 上无新 tag 或 Release。 |
 | R2 | 隔离测试中分别取消验收 SHA、填入非祖先提交、改变 Pro 目录、缺失 `OverwriteTransactionTest`、无有效报告、跳过或失败一例；破坏门禁锚点、改清理路径，再分别运行验证 | 正式路径签名前阻断，不交付 APK、不合入、不发布。核对 [M4 设备和故障矩阵](overwrite-acceptance.md) 与 [WebDAV 记录](device-smoke.md) 中的目标 SHA；不能用同名空测试或先前不同提交的报告代替。 |
 | R3 | 测试密钥缺失、别名错误、指纹不符、签名输入已签名、包名/ABI/版本或对齐不符 | 拒绝且没有可发布输出；日志、缓存、artifact 无私钥、密码和 keystore。确认实际签名 job 与构建、发布权限分离。 |
 | R4 | 运行模拟 API 测试：创建草稿后断传、同一 SHA 重跑、同名文件内容不同、远端摘要缺失、默认分支移动或同名 tag 指向不同 SHA | 相同草稿只补缺件；遇到冲突中止，不覆盖、不移动 tag、不公开未验证资产。动作失败时先查 GitHub 实际状态，公开请求已受理但响应丢失时不要重复创建。 |
