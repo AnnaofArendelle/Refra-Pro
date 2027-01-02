@@ -82,6 +82,9 @@ class ManualLatest(unittest.TestCase):
         self.sums.write_text(''.join(hashlib.sha256((self.folder / name).read_bytes()).hexdigest() + '  ' + name + '\n'
                                      for name in [pub.APK, pub.NOTES]))
         self.gh = GitHub()
+        verify = patch.object(pub, 'verify_download')
+        self.verify = verify.start()
+        self.addCleanup(verify.stop)
         for name in ['api', 'upload']:
             mock = patch.object(pub, name, side_effect=getattr(self.gh, name))
             setattr(self, name, mock.start())
@@ -111,6 +114,17 @@ class ManualLatest(unittest.TestCase):
         self.gh.latest = {'id': 999}
         self.assertEqual('ALREADY_PUBLISHED', self.publish()['status'])
         self.assertEqual([], self.gh.writes)
+
+    def test_download_mismatch_fails_without_rewriting(self):
+        self.verify.side_effect = ValueError('Public APK differs')
+        with self.assertRaisesRegex(ValueError, 'Public APK differs'):
+            self.publish()
+        self.assertEqual(['draft', *pub.FILES, 'publish'], self.gh.writes)
+        self.gh.writes.clear()
+        self.verify.side_effect = None
+        self.assertEqual('ALREADY_PUBLISHED', self.publish()['status'])
+        self.assertFalse(self.gh.writes)
+        self.assertEqual(self.verify.call_count, 2)
 
     def test_resume_only_missing_assets_and_dry_run_no_mutations(self):
         self.assertEqual('WOULD_CREATE_DRAFT', self.publish(True)['status'])

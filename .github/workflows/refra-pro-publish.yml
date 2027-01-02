@@ -1,0 +1,77 @@
+name: Refra Pro · Publish accepted APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run:
+        description: 'Successful signed candidate run ID'
+        required: true
+        type: string
+      artifact_id:
+        description: 'Exact verified artifact ID from that run'
+        required: true
+        type: string
+      apk_sha256:
+        description: 'SHA-256 of the actual APK tested on device (not the ZIP)'
+        required: true
+        type: string
+      preview:
+        description: 'Verify only, without creating or changing a release'
+        type: boolean
+        default: true
+
+permissions: {}
+concurrency:
+  group: refra-pro-sign-and-publish
+  cancel-in-progress: false
+
+env:
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  REFRA_OVERWRITE_ACCEPTED_SHA: ${{ vars.REFRA_OVERWRITE_ACCEPTED_SHA }}
+  REFRA_ACCEPTED_APK: ${{ vars.REFRA_ACCEPTED_APK }}
+  REFRA_CERT_SHA256: ${{ vars.REFRA_CERT_SHA256 }}
+  CANDIDATE_RUN: ${{ inputs.candidate_run }}
+  CANDIDATE_ARTIFACT: ${{ inputs.artifact_id }}
+  CANDIDATE_SHA256: ${{ inputs.apk_sha256 }}
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  verify:
+    if: github.repository == 'AnnaofArendelle/Refra-Pro' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -B scripts/refra-pro/validate.py --base "$GITHUB_SHA" --candidate . --stage static
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"'
+      - name: Verify device-tested artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW: 'true'
+        run: python3 -B scripts/refra-pro/accepted_artifact.py
+
+  publish:
+    if: inputs.preview == false
+    needs: verify
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"'
+      - name: Recheck original artifact and publish unchanged bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW: 'false'
+        run: python3 -B scripts/refra-pro/accepted_artifact.py

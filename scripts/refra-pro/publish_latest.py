@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 from urllib.parse import quote
 import zipfile
 
@@ -109,7 +110,21 @@ def remote_assets(endpoint, local):
     return existing
 
 
-def publish(repo, tag, commit, folder, dry_run=False):
+def verify_download(repo, tag, expected):
+    """Read the public APK without credentials. Never overwrite an existing release on failure."""
+    url = f'https://github.com/{repo}/releases/download/{tag}/{APK}'
+    with tempfile.TemporaryFile() as output:
+        subprocess.run(['curl', '--fail', '--silent', '--show-error', '--location', '--proto', '=https',
+                        '--retry', '4', '--retry-all-errors', '--max-time', '600', url],
+                       stdout=output, timeout=1200, check=True)
+        size = output.tell()
+        output.seek(0)
+        require((size, hashlib.file_digest(output, 'sha256').hexdigest()) == expected,
+                'Public APK differs from verified bytes; inspect release manually')
+
+
+def publish(repo, tag, commit, folder, dry_run=False, *, expected_head=None):
+    expected_head = sha(expected_head or commit)
     require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*', repo), 'Invalid repository')
     require(TAG.fullmatch(tag), 'Expected major.minor.patch-pro.N')
     sha(commit)
@@ -123,8 +138,8 @@ def publish(repo, tag, commit, folder, dry_run=False):
 
     def check_head():
         require(api(root)['default_branch'] == branch and
-                api(root + '/branches/' + quote(branch, safe=''))['commit']['sha'] == commit,
-                'Default branch moved; rebuild instead of publishing')
+                api(root + '/branches/' + quote(branch, safe=''))['commit']['sha'] == expected_head,
+                'Default branch moved; verify the candidate again')
 
     def check_draft(row):
         require(row['draft'] is True and row['prerelease'] is False and row['tag_name'] == tag and
@@ -148,6 +163,7 @@ def publish(repo, tag, commit, folder, dry_run=False):
         require(target == commit and release['prerelease'] is False and release['tag_name'] == tag,
                 'Cannot reuse existing release')
         require(remote_assets(endpoint, local) == set(FILES), 'Existing release has different assets')
+        verify_download(repo, tag, local[APK])
         return dict(result, status='ALREADY_PUBLISHED', release_id=rid)
 
     check_draft(release)
@@ -167,6 +183,7 @@ def publish(repo, tag, commit, folder, dry_run=False):
     require(published['id'] == rid and published['draft'] is False and published['prerelease'] is False and
             published['tag_name'] == tag and tag_commit(root, tag) == commit, 'Published version mismatch')
     require(api(root + '/releases/latest')['id'] == rid, 'GitHub did not mark release Latest')
+    verify_download(repo, tag, local[APK])
     return dict(result, status='PUBLISHED_LATEST', release_id=rid)
 
 
